@@ -1,10 +1,10 @@
 name: Release APK
 
-# Publishes a GitHub Release whenever release/VERSION changes (or a v* tag is pushed).
+# Publishes a GitHub Release whenever release/VERSION changes (or when run by hand).
 # The tag v<VERSION> is created by GitHub; the APK in release/ is attached.
 on:
   push:
-    tags: ['v*']
+    branches: ['**']
     paths: ['release/VERSION']
   workflow_dispatch:
 
