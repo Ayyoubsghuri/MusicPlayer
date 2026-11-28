@@ -1,0 +1,269 @@
+package com.aurora.player.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aurora.player.MainViewModel
+import com.aurora.player.ui.library.LibraryScreen
+import com.aurora.player.ui.library.MiniPlayer
+import com.aurora.player.ui.player.NowPlayingActions
+import com.aurora.player.ui.player.NowPlayingScreen
+import com.aurora.player.ui.player.Pill
+import com.aurora.player.ui.player.PlayerMode
+import com.aurora.player.ui.theme.Palette
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+private val audioPermission =
+    if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+@Composable
+fun AuroraApp(vm: MainViewModel) {
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED)
+    }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        granted = res[audioPermission] == true ||
+            ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
+        asked = true
+    }
+    val permissions = remember {
+        if (Build.VERSION.SDK_INT >= 33) arrayOf(audioPermission, Manifest.permission.POST_NOTIFICATIONS) else arrayOf(audioPermission)
+    }
+    LaunchedEffect(Unit) { if (!granted && !asked) launcher.launch(permissions) }
+    LaunchedEffect(granted) { if (granted) vm.refreshLibrary() }
+
+    val songs by vm.songs.collectAsStateWithLifecycle()
+    val loaded by vm.loaded.collectAsStateWithLifecycle()
+    val current by vm.currentSong.collectAsStateWithLifecycle()
+    val state by vm.player.state.collectAsStateWithLifecycle()
+    val lyrics by vm.lyrics.collectAsStateWithLifecycle()
+    val colors = animatedArtColors(current)
+    val queue = remember(state.queue, songs) {
+        val byId = songs.associateBy { it.id }
+        state.queue.mapNotNull { byId[it] }
+    }
+
+    val scope = rememberCoroutineScope()
+    val expansion = remember { Animatable(0f) }
+    var mode by rememberSaveable { mutableStateOf(PlayerMode.Art) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var miniArt by remember { mutableStateOf(Rect.Zero) }
+    var fullArt by remember { mutableStateOf(Rect.Zero) }
+    val sheetSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 280f)
+
+    fun open() = scope.launch { expansion.animateTo(1f, sheetSpring) }
+    fun close() = scope.launch { expansion.animateTo(0f, sheetSpring) }
+
+    // Nothing playing any more -> fold the player away.
+    LaunchedEffect(current == null) { if (current == null) expansion.snapTo(0f) }
+
+    BackHandler(enabled = expansion.value > 0.5f) {
+        if (mode != PlayerMode.Art && !landscape) mode = PlayerMode.Art else close()
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val e = expansion.value
+        val density = LocalDensity.current
+
+        fun dragBy(dy: Float) = scope.launch { expansion.snapTo((expansion.value - dy / heightPx).coerceIn(0f, 1f)) }
+        fun settle(velocityY: Float) = scope.launch {
+            val open = if (velocityY < -900f) true else if (velocityY > 900f) false else expansion.value > 0.5f
+            expansion.animateTo(if (open) 1f else 0f, sheetSpring, initialVelocity = -velocityY / heightPx)
+        }
+
+        // Library — recedes like a card when the player rises over it.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = 1f - 0.07f * e
+                    scaleX = s; scaleY = s
+                    translationY = 14.dp.toPx() * e
+                    shape = RoundedCornerShape(lerp(0.dp, 34.dp, (e * 3).coerceAtMost(1f)))
+                    clip = e > 0f
+                }
+        ) {
+            if (!granted) {
+                PermissionScreen(asked) {
+                    if (asked) context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    ) else launcher.launch(permissions)
+                }
+            } else {
+                LibraryScreen(
+                    songs = songs,
+                    currentId = current?.id,
+                    loaded = loaded,
+                    onPlay = { list, i -> vm.play(list, i) },
+                    onShuffle = { vm.shuffle(it) },
+                    onRescan = { vm.refreshLibrary() },
+                    hasMini = current != null,
+                    miniPlayer = {
+                        current?.let { song ->
+                            MiniPlayer(
+                                song = song,
+                                colors = colors,
+                                isPlaying = state.isPlaying,
+                                durationMs = state.durationMs,
+                                position = { vm.player.positionMs },
+                                onToggle = vm.player::togglePlay,
+                                onNext = { vm.player.next() },
+                                onPrev = { vm.player.previous() },
+                                onOpen = { open() },
+                                onVerticalDrag = { dragBy(it) },
+                                onVerticalDragEnd = { settle(it) },
+                                hideArt = e > 0.001f && fullArt != Rect.Zero,
+                                onArtBounds = { miniArt = it },
+                                modifier = Modifier.graphicsLayer { alpha = (1f - e * 2.5f).coerceIn(0f, 1f) },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        if (e > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f * e)))
+
+        // Player sheet
+        if (e > 0.001f && current != null) {
+            val sheetDrag = Modifier.draggable(
+                state = rememberDraggableState { dragBy(it) },
+                orientation = Orientation.Vertical,
+                onDragStopped = { settle(it) },
+            )
+            val wholeScreenDrag = !landscape && mode == PlayerMode.Art
+            NowPlayingScreen(
+                song = current,
+                colors = colors,
+                state = state,
+                queue = queue,
+                position = { vm.player.positionMs },
+                lyrics = lyrics,
+                mode = mode,
+                landscape = landscape,
+                hideArt = e < 0.999f && miniArt != Rect.Zero,
+                onArtBounds = { r ->
+                    // store where the artwork sits when the sheet is fully open
+                    fullArt = r.translate(0f, -(1f - expansion.value) * heightPx)
+                },
+                dragHandle = if (wholeScreenDrag) Modifier else sheetDrag,
+                actions = NowPlayingActions(
+                    onCollapse = { close() },
+                    onToggle = vm.player::togglePlay,
+                    onNext = { vm.player.next() },
+                    onPrev = { vm.player.previous() },
+                    onSeek = { vm.player.seekTo(it) },
+                    onShuffle = { vm.player.toggleShuffle() },
+                    onRepeat = { vm.player.cycleRepeat() },
+                    onJump = { vm.player.jumpTo(it) },
+                    onRetryLyrics = vm::retryLyrics,
+                    onImportLyrics = vm::importLyrics,
+                    onMode = { mode = it },
+                ),
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationY = (1f - e) * heightPx
+                        shape = RoundedCornerShape(lerp(40.dp, 0.dp, ((e - 0.85f) / 0.15f).coerceIn(0f, 1f)))
+                        clip = true
+                    }
+                    .then(if (wholeScreenDrag) sheetDrag else Modifier),
+            )
+        }
+
+        // Shared artwork flying between the mini player and the full player.
+        if (e > 0.001f && e < 0.999f && current != null && miniArt != Rect.Zero && fullArt != Rect.Zero) {
+            val r = lerp(miniArt, fullArt, e)
+            with(density) {
+                Artwork(
+                    current,
+                    Modifier
+                        .offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
+                        .size(r.width.toDp(), r.height.toDp())
+                        .graphicsLayer { shadowElevation = 24f * e },
+                    RoundedCornerShape(lerp(14.dp, if (landscape) 0.dp else 22.dp, e)),
+                    crossfade = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionScreen(denied: Boolean, onRequest: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Palette.Background), contentAlignment = Alignment.BottomStart) {
+        AnimatedPermissionGlow()
+        Column(Modifier.padding(28.dp).padding(bottom = 48.dp)) {
+            Text("Your music,\nbeautifully\nin sync.", style = MaterialTheme.typography.displayLarge.copy(fontSize = MaterialTheme.typography.displayLarge.fontSize * 1.3f, lineHeight = MaterialTheme.typography.displayLarge.lineHeight * 1.3f), color = Color.White)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                if (denied) "Access to audio files was denied. Allow it in settings so Aurora can find your songs."
+                else "Aurora plays the music stored on your phone. Allow access to your audio files to begin.",
+                style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.65f),
+            )
+            Spacer(Modifier.height(24.dp))
+            Pill(if (denied) "Open settings" else "Allow access", onRequest)
+        }
+    }
+}
+
+@Composable
+private fun AnimatedPermissionGlow() {
+    val fallback = remember { ArtColors.fromHsl(14f, 0.85f) }
+    AnimatedBackdropCompat(fallback)
+}
+
+@Composable
+private fun AnimatedBackdropCompat(colors: ArtColors) {
+    com.aurora.player.ui.player.AnimatedBackdrop(null, colors, Modifier.fillMaxSize())
+}
