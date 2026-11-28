@@ -1,9 +1,12 @@
 name: Release APK
 
-# Push a tag like v1.7 -> GitHub creates a Release with the APK from release/ attached.
+# Publishes a GitHub Release whenever release/VERSION changes (or a v* tag is pushed).
+# The tag v<VERSION> is created by GitHub; the APK in release/ is attached.
 on:
   push:
     tags: ['v*']
+    paths: ['release/VERSION']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,9 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Read version
+        id: v
+        run: echo "version=$(cat release/VERSION | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
-          name: Aurora ${{ github.ref_name }}
+          tag_name: v${{ steps.v.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Aurora ${{ steps.v.outputs.version }}
           body_path: release/NOTES.md
           files: release/*.apk
           make_latest: true
