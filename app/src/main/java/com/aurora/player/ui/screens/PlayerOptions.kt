@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,7 +77,13 @@ fun PlayerOptionsSheet(
     onEqualizer: () -> Unit,
     onFavorite: () -> Unit,
     onDelete: () -> Unit = {},
+    positionMs: () -> Long = { 0L },
+    allSongs: List<Song> = emptyList(),
 ) {
+    val repeat by com.aurora.player.data.RepeatState.state.collectAsState()
+    val links by Settings.links.collectAsState()
+    var picking by remember { mutableStateOf(false) }
+    if (picking) SongPicker(allSongs, song.id, onPick = { Settings.setLink(song.id, it.id); picking = false }, onDismiss = { picking = false })
     BackHandler(onBack = onDismiss)
     val timer by SleepTimer.state.collectAsState()
     val speed by Settings.speed.collectAsState()
@@ -138,6 +146,31 @@ fun PlayerOptionsSheet(
                 if (timer.endsAt > 0) SleepTimer.start(((timer.endsAt - System.currentTimeMillis()) / 60_000).toInt().coerceAtLeast(1), it)
             }
 
+            Text("REPEAT THIS SONG", style = Label, color = Color.White.copy(alpha = 0.5f), modifier = Modifier.padding(start = 20.dp, top = 12.dp))
+            val playsLeft = if (repeat.songId == song.id) repeat.timesLeft else 0
+            if (playsLeft > 0) Text("$playsLeft more time${if (playsLeft == 1) "" else "s"} after this", style = RowSub, color = Palette.Accent, modifier = Modifier.padding(start = 20.dp, top = 4.dp))
+            ChipRow(
+                listOf(0 to "Off", 2 to "2×", 3 to "3×", 5 to "5×", 10 to "10×"),
+                if (playsLeft == 0) 0 else null,
+                { n -> if (n == 0) com.aurora.player.data.RepeatState.reset() else com.aurora.player.data.RepeatState.repeatSong(song.id, n - 1) },
+            )
+
+            Text("LOOP A PART (A → B)", style = Label, color = Color.White.copy(alpha = 0.5f), modifier = Modifier.padding(start = 20.dp, top = 12.dp))
+            Text(
+                when {
+                    repeat.loopA != null && repeat.loopB != null -> "Looping ${formatTime(repeat.loopA!!)} → ${formatTime(repeat.loopB!!)}"
+                    repeat.loopA != null -> "A set at ${formatTime(repeat.loopA!!)} — now tap B where the loop should end"
+                    else -> "Tap A where the part starts, B where it ends — great for solos"
+                },
+                style = RowSub, color = if (repeat.loopB != null) Palette.Accent else Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 20.dp, top = 4.dp, end = 20.dp),
+            )
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("A  ${if (repeat.loopA != null) formatTime(repeat.loopA!!) else "start"}") { com.aurora.player.data.RepeatState.setA(positionMs()) }
+                Pill("B  ${if (repeat.loopB != null) formatTime(repeat.loopB!!) else "end"}") { com.aurora.player.data.RepeatState.setB(positionMs()) }
+                if (repeat.loopA != null) Pill("Clear") { com.aurora.player.data.RepeatState.clearLoop() }
+            }
+
             Text("SPEED", style = Label, color = Color.White.copy(alpha = 0.5f), modifier = Modifier.padding(start = 20.dp, top = 12.dp))
             ChipRow(listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 2f).map { it to "${it}×".replace(".0×", "×") }, speed, Settings::setSpeed)
 
@@ -155,6 +188,15 @@ fun PlayerOptionsSheet(
 
             Spacer(Modifier.height(8.dp))
             SettingRow("Add to Favorites", null, Icons.Rounded.Favorite, onClick = onFavorite, trailing = null)
+            val linked = links[song.id]?.let { id -> allSongs.firstOrNull { it.id == id } }
+            SettingRow(
+                if (linked == null) "Link next song" else "Always followed by: ${linked.title}",
+                if (linked == null) "Pick a song that always plays right after this one, even on shuffle" else "Tap to change",
+                Icons.Rounded.Link, onClick = { picking = true },
+                trailing = if (linked != null) ({
+                    PressIcon(Icons.Rounded.LinkOff, { Settings.setLink(song.id, null) }, size = 40.dp, iconSize = 20.dp, contentDescription = "Remove link")
+                }) else null,
+            )
             SettingRow("Edit song info", "Fix the title, artist or album", Icons.Rounded.Edit, onClick = onEditInfo, trailing = null)
             SettingRow("Find cover online", "Search the iTunes catalogue for this album", Icons.Rounded.Image, onClick = onFindCover, trailing = null)
             SettingRow("Equalizer", null, Icons.Rounded.Equalizer, onClick = onEqualizer, trailing = null)
@@ -163,6 +205,41 @@ fun PlayerOptionsSheet(
                 if (android.os.Build.VERSION.SDK_INT >= 30) "Moves the file to the trash (restorable for 30 days)" else "Removes the file",
                 Icons.Rounded.DeleteOutline, onClick = onDelete, trailing = null,
             )
+        }
+    }
+}
+
+@Composable
+private fun SongPicker(songs: List<Song>, exclude: Long, onPick: (Song) -> Unit, onDismiss: () -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val list = remember(songs, q) {
+        val t = q.trim().lowercase()
+        songs.filter { it.id != exclude && (t.isEmpty() || it.title.lowercase().contains(t) || it.artist.lowercase().contains(t)) }.take(200)
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(28.dp))
+                .background(Color(0xFF1A1718)).padding(18.dp)
+        ) {
+            Text("Play next, always", style = RowTitle.copy(fontSize = 20.sp), color = Color.White)
+            Spacer(Modifier.height(10.dp))
+            Field("Search", q) { q = it }
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.foundation.lazy.LazyColumn {
+                items(list.size) { i ->
+                    val s = list[i]
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPick(s) }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.aurora.player.ui.Artwork(s, Modifier.size(40.dp), RoundedCornerShape(8.dp))
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(s.title, style = RowTitle.copy(fontSize = 15.sp), color = Color.White, maxLines = 1)
+                            Text(s.artist, style = RowSub, color = Color.White.copy(alpha = 0.6f), maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }

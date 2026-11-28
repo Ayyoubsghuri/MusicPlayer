@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Repeat
@@ -133,6 +134,8 @@ class NowPlayingActions(
     val onMode: (PlayerMode) -> Unit,
     val onShareLines: (List<com.aurora.player.lyrics.LyricLine>) -> Unit = {},
     val onOptions: () -> Unit = {},
+    val onSkip: (Int) -> Unit = {},
+    val translating: Boolean = false,
 )
 
 val LyricsStylePortrait = TextStyle(
@@ -274,6 +277,7 @@ private fun PortraitPlayer(
     )
     // Tints taken from the artwork, like the reference card (peach text / orange tracks).
     val animatedArt by com.aurora.player.data.Settings.animatedArt.collectAsState()
+    val skipSeconds by com.aurora.player.data.Settings.skipSeconds.collectAsState()
     val pale = colors.vibrant.withLightness(0.80f)
     val track = colors.vibrant.withLightness(0.46f)
     val iconTint = colors.vibrant.withLightness(0.56f)
@@ -384,6 +388,8 @@ private fun PortraitPlayer(
                             TransportRow(
                                 state.isPlaying, actions.onPrev, actions.onToggle, actions.onNext, Modifier.fillMaxWidth(),
                                 big = 68.dp,
+                                skipSeconds = skipSeconds,
+                                onSkip = actions.onSkip,
                                 trailing = {
                                     PressIcon(
                                         Icons.Rounded.FormatQuote,
@@ -604,6 +610,17 @@ fun LyricsPanel(
                     }
                 }
             }
+            if (actions.translating) {
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(8.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Translate, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Translating…", style = TextStyle(fontFamily = Inter, fontSize = 12.sp), color = Color.White)
+                }
+            }
             if (lyrics.lyrics.synced && songId != null) {
                 LyricTiming(
                     offset = offset,
@@ -710,12 +727,21 @@ private fun LoadingDots() {
 private fun QueuePanel(queue: List<Song>, state: PlayerUiState, actions: NowPlayingActions) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.queueIndex.coerceAtLeast(0))
     Column(Modifier.fillMaxSize()) {
-        Text(
-            "Up Next",
-            style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 20.sp),
-            color = Color.White,
-            modifier = Modifier.padding(start = 8.dp, top = 18.dp, bottom = 6.dp),
-        )
+        val left = queue.drop(state.queueIndex + 1)
+        Row(Modifier.padding(start = 8.dp, top = 18.dp, bottom = 6.dp, end = 8.dp), verticalAlignment = Alignment.Bottom) {
+            Text(
+                "Up Next",
+                style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 20.sp),
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${left.size} songs · ${com.aurora.player.data.formatLongDuration(left.sumOf { it.durationMs })} left · " +
+                    "${com.aurora.player.data.formatLongDuration(queue.sumOf { it.durationMs })} total",
+                style = TextStyle(fontFamily = Inter, fontSize = 12.sp),
+                color = Color.White.copy(alpha = 0.6f),
+            )
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().fadingEdges(top = 16.dp, bottom = 40.dp),
@@ -810,7 +836,10 @@ private fun LandscapePlayer(
                     Text(song?.artist ?: "", style = TextStyle(fontFamily = Inter, fontSize = 15.sp), color = Color.White.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(4.dp))
                     Scrubber(position, state.durationMs, actions.onSeek, Modifier.fillMaxWidth())
-                    TransportRow(state.isPlaying, actions.onPrev, actions.onToggle, actions.onNext, Modifier.fillMaxWidth(), big = 56.dp)
+                    TransportRow(
+                        state.isPlaying, actions.onPrev, actions.onToggle, actions.onNext, Modifier.fillMaxWidth(), big = 56.dp,
+                        skipSeconds = com.aurora.player.data.Settings.skipSeconds.collectAsState().value, onSkip = actions.onSkip,
+                    )
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {

@@ -236,8 +236,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lyricsJob?.cancel()
         _lyrics.value = LyricsResult.Loading
         lyricsJob = viewModelScope.launch {
-            _lyrics.value = safely { if (retry) lyricsRepo.retry(song) else lyricsRepo.load(song) }
+            val res = safely { if (retry) lyricsRepo.retry(song) else lyricsRepo.load(song) }
+            _lyrics.value = res
+            translateIfWanted(song, res)
         }
+    }
+
+    private val _translating = MutableStateFlow(false)
+    /** True while a translation (or its first-time language download) runs. */
+    val translating: StateFlow<Boolean> = _translating.asStateFlow()
+
+    private suspend fun translateIfWanted(song: Song, res: LyricsResult) {
+        val found = res as? LyricsResult.Found ?: return
+        if (!Settings.autoTranslate.value || !found.lyrics.synced) return
+        if (found.lyrics.lines.any { it.translation != null }) return // file already has translations
+        _translating.value = true
+        val r = try {
+            com.aurora.player.lyrics.LyricTranslator.translate(getApplication(), song.id, found.lyrics, Settings.translateTo.value)
+        } finally { _translating.value = false }
+        when (r) {
+            is com.aurora.player.lyrics.LyricTranslator.Result.Done ->
+                if (currentSong.value?.id == song.id) _lyrics.value = found.copy(lyrics = r.lyrics)
+            com.aurora.player.lyrics.LyricTranslator.Result.Failed -> _toast.value = "Couldn't translate (check internet for the first download)"
+            else -> Unit
+        }
+    }
+
+    /** Re-run translation after the setting / language changed. */
+    fun retranslate() {
+        val song = currentSong.value ?: return
+        loadLyrics()
     }
 
     private suspend fun safely(block: suspend () -> LyricsResult): LyricsResult = try {

@@ -12,8 +12,10 @@ android {
         applicationId = "com.aurora.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.6.1"
+        versionCode = 12
+        versionName = "1.7"
+        // phones only (x86 is emulator-only and doubles the size of the translator's native code)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
@@ -68,6 +70,10 @@ dependencies {
 
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    // On-device lyric translation (models download once, then work offline)
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:language-id:17.0.6")
 
     // Headless screenshot tests of the real composables (Robolectric native graphics)
     testImplementation("junit:junit:4.13.2")

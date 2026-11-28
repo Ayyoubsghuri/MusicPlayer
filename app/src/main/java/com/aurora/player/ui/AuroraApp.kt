@@ -98,6 +98,7 @@ fun AuroraApp(vm: MainViewModel) {
     var page by rememberSaveable { mutableStateOf(Page.None) }
     var optionsOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    val translating by vm.translating.collectAsStateWithLifecycle()
     var shareLines by remember { mutableStateOf<List<com.aurora.player.lyrics.LyricLine>?>(null) }
     // Android's own "allow Aurora to move this to trash?" dialog
     val deleteReq by vm.deleteRequest.collectAsStateWithLifecycle()
@@ -250,6 +251,8 @@ fun AuroraApp(vm: MainViewModel) {
                     onImportLyrics = vm::importLyrics,
                     onMode = { mode = it },
                     onShareLines = { lines -> shareLines = lines },
+                    onSkip = { vm.player.skipBy(it) },
+                    translating = translating,
                     onOptions = { optionsOpen = true },
                 ),
                 modifier = Modifier
@@ -293,6 +296,8 @@ fun AuroraApp(vm: MainViewModel) {
                     onEqualizer = { optionsOpen = false; page = Page.Equalizer },
                     onFavorite = { optionsOpen = false; vm.addToPlaylist("Favorites", song) },
                     onDelete = { optionsOpen = false; vm.delete(listOf(song)) },
+                    positionMs = { vm.player.positionMs },
+                    allSongs = songs,
                 )
             }
         }
@@ -342,6 +347,7 @@ fun AuroraApp(vm: MainViewModel) {
                     onImport = vm::importBackup,
                     onDuplicates = { page = Page.Duplicates },
                     onWidget = { page = Page.Widget },
+                    onTranslationChanged = { vm.retranslate() },
                 )
                 Page.Widget -> com.aurora.player.widget.WidgetSettingsPage(onBack = { page = Page.Settings })
                 Page.Duplicates -> com.aurora.player.ui.screens.DuplicatesScreen(

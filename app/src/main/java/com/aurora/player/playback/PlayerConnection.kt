@@ -84,6 +84,11 @@ class PlayerConnection(context: Context, scope: CoroutineScope) {
     fun next() = controller?.seekToNext()
     fun previous() = controller?.seekToPrevious()
     fun seekTo(ms: Long) = controller?.seekTo(ms)
+    /** Jump forward (positive) or back (negative) by [seconds]. */
+    fun skipBy(seconds: Int) = controller?.run {
+        val d = duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+        seekTo((currentPosition + seconds * 1000L).coerceIn(0L, d))
+    }
     fun jumpTo(queueIndex: Int) = controller?.run { seekToDefaultPosition(queueIndex); play() }
     fun toggleShuffle() = controller?.run { shuffleModeEnabled = !shuffleModeEnabled }
     fun cycleRepeat() = controller?.run {

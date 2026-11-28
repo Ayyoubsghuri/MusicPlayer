@@ -38,6 +38,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward30
+import androidx.compose.material.icons.rounded.Forward5
+import androidx.compose.material.icons.rounded.Redo
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -290,19 +298,38 @@ fun TransportRow(
     modifier: Modifier = Modifier,
     big: Dp = 76.dp,
     trailing: (@Composable () -> Unit)? = null,
+    /** seconds for the jump buttons; 0 hides them */
+    skipSeconds: Int = 0,
+    onSkip: (Int) -> Unit = {},
 ) {
     Box(modifier) {
         Row(
             Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(big * 0.32f),
+            horizontalArrangement = Arrangement.spacedBy(if (skipSeconds > 0) big * 0.14f else big * 0.32f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (skipSeconds > 0) PressIcon(skipBackIcon(skipSeconds), { onSkip(-skipSeconds) }, size = big * 0.62f, iconSize = big * 0.40f, tint = Color.White.copy(alpha = 0.85f), contentDescription = "Back $skipSeconds seconds")
             PressIcon(Icons.Rounded.FastRewind, onPrev, size = big * 0.8f, iconSize = big * 0.56f, tint = Color.White, contentDescription = "Previous")
             PlayPauseButton(isPlaying, onToggle, size = big)
             PressIcon(Icons.Rounded.FastForward, onNext, size = big * 0.8f, iconSize = big * 0.56f, tint = Color.White, contentDescription = "Next")
+            if (skipSeconds > 0) PressIcon(skipFwdIcon(skipSeconds), { onSkip(skipSeconds) }, size = big * 0.62f, iconSize = big * 0.40f, tint = Color.White.copy(alpha = 0.85f), contentDescription = "Forward $skipSeconds seconds")
         }
-        if (trailing != null) Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
+        if (trailing != null && skipSeconds == 0) Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
     }
+}
+
+private fun skipBackIcon(s: Int) = when (s) {
+    5 -> Icons.Rounded.Replay5
+    10 -> Icons.Rounded.Replay10
+    30 -> Icons.Rounded.Replay30
+    else -> Icons.Rounded.Replay
+}
+
+private fun skipFwdIcon(s: Int) = when (s) {
+    5 -> Icons.Rounded.Forward5
+    10 -> Icons.Rounded.Forward10
+    30 -> Icons.Rounded.Forward30
+    else -> Icons.Rounded.Redo
 }
 
 @Composable

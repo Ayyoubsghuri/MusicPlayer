@@ -22,6 +22,7 @@ import androidx.media3.session.MediaSession
 import com.aurora.player.MainActivity
 import com.aurora.player.data.MusicRepository
 import com.aurora.player.data.Settings
+import com.aurora.player.data.RepeatState
 import com.aurora.player.data.SleepTimer
 import com.aurora.player.data.Song
 import com.aurora.player.data.Stats
@@ -107,7 +108,103 @@ class PlaybackService : MediaLibraryService() {
             combine(Settings.widgetStyle, Settings.widgetOpacity, Settings.widgetLyrics, Settings.widgetCover) { _, _, _, _ -> }
                 .collect { PlayerWidget.refresh(this@PlaybackService) }
         }
+        scope.launch {
+            RepeatState.state.collect { rs ->
+                val counting = rs.timesLeft > 0 && rs.songId != null && rs.songId == currentId
+                if (counting && savedRepeatMode == null) {
+                    savedRepeatMode = player.repeatMode
+                    player.repeatMode = Player.REPEAT_MODE_ONE
+                } else if (!counting && savedRepeatMode != null) {
+                    player.repeatMode = savedRepeatMode!!
+                    savedRepeatMode = null
+                }
+            }
+        }
+        scope.launch { Settings.links.collect { if (player.shuffleModeEnabled) rebuildShuffle(force = true); ensureLinkedNext() } }
         handler.post(ticker)
+    }
+
+    // ---------------------------------------------------------------- shuffle, links, smart fade
+
+    private var savedRepeatMode: Int? = null
+    private var albumInOrder = false
+    private var shuffleSignature = ""
+    private val random = java.security.SecureRandom()
+
+    /** Fade length to use now: none while a whole album plays in order (keeps gapless albums gapless). */
+    private fun effectiveFade(): Int =
+        if (Settings.smartCrossfade.value && albumInOrder && !player.shuffleModeEnabled) 0 else Settings.crossfadeMs.value
+
+    private fun computeAlbumInOrder(): Boolean {
+        val n = player.mediaItemCount
+        if (n < 3) return false
+        val first = player.getMediaItemAt(0).mediaMetadata.albumTitle?.toString() ?: return false
+        return (1 until n).all { player.getMediaItemAt(it).mediaMetadata.albumTitle?.toString() == first }
+    }
+
+    /**
+     * True random order (every song once, no favouring), except linked songs stay together:
+     * if A is linked to B, B always plays straight after A.
+     */
+    private fun rebuildShuffle(force: Boolean) {
+        val n = player.mediaItemCount
+        if (n < 2) return
+        val ids = (0 until n).map { player.getMediaItemAt(it).mediaId.toLongOrNull() ?: -1L }
+        val signature = ids.joinToString(",") + "|" + Settings.links.value.hashCode()
+        if (!force && signature == shuffleSignature) return
+        shuffleSignature = signature
+
+        val links = Settings.links.value
+        val byId = HashMap<Long, MutableList<Int>>()
+        ids.forEachIndexed { i, id -> byId.getOrPut(id) { mutableListOf() } += i }
+        val next = IntArray(n) { -1 }
+        val targeted = BooleanArray(n)
+        for (i in 0 until n) {
+            val to = links[ids[i]] ?: continue
+            val j = byId[to]?.firstOrNull { it != i && !targeted[it] } ?: continue
+            next[i] = j; targeted[j] = true
+        }
+        val used = BooleanArray(n)
+        val units = ArrayList<IntArray>()
+        fun chain(start: Int) {
+            val c = ArrayList<Int>()
+            var cur = start
+            while (cur >= 0 && !used[cur]) { used[cur] = true; c += cur; cur = next[cur] }
+            if (c.isNotEmpty()) units += c.toIntArray()
+        }
+        for (i in 0 until n) if (!targeted[i]) chain(i)
+        for (i in 0 until n) if (!used[i]) chain(i) // cycles
+        // Fisher–Yates
+        for (k in units.size - 1 downTo 1) {
+            val r = random.nextInt(k + 1)
+            val t = units[k]; units[k] = units[r]; units[r] = t
+        }
+        // keep the playing song's unit first so playback continues naturally
+        val cur = player.currentMediaItemIndex
+        val ci = units.indexOfFirst { cur in it }
+        if (ci > 0) units.add(0, units.removeAt(ci))
+        val order = units.flatMap { it.toList() }.toIntArray()
+        player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, random.nextLong()))
+    }
+
+    /** If the current song is linked to another, make sure that one comes next. */
+    private fun ensureLinkedNext() {
+        val id = currentId ?: return
+        val target = Settings.links.value[id] ?: return
+        val nextIdx = player.nextMediaItemIndex
+        if (nextIdx != C.INDEX_UNSET && player.getMediaItemAt(nextIdx).mediaId == target.toString()) return
+        val cur = player.currentMediaItemIndex
+        val existing = (0 until player.mediaItemCount).firstOrNull { it != cur && player.getMediaItemAt(it).mediaId == target.toString() }
+        if (player.shuffleModeEnabled && existing != null) { rebuildShuffle(force = true); return }
+        if (existing != null && !player.shuffleModeEnabled) {
+            player.moveMediaItem(existing, if (existing > cur) cur + 1 else cur)
+            return
+        }
+        scope.launch {
+            val song = songs().firstOrNull { it.id == target } ?: return@launch
+            player.addMediaItem(player.currentMediaItemIndex + 1, song.toMediaItem())
+            if (player.shuffleModeEnabled) rebuildShuffle(force = true)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -128,7 +225,7 @@ class PlaybackService : MediaLibraryService() {
         tickCount++
 
         // fade out the end / fade in the start of each song
-        val fade = Settings.crossfadeMs.value
+        val fade = effectiveFade()
         if (fade > 0 && player.isPlaying) {
             val dur = player.duration
             val pos = player.currentPosition
@@ -136,6 +233,12 @@ class PlaybackService : MediaLibraryService() {
             val inn = if (pos < fade / 2) pos.toFloat() / (fade / 2f) else 1f
             player.volume = minOf(out, inn).coerceIn(0f, 1f)
         } else if (player.volume != 1f && fade == 0) player.volume = 1f
+
+        // A–B section loop
+        RepeatState.state.value.let { rs ->
+            val a = rs.loopA; val b = rs.loopB
+            if (a != null && b != null && player.isPlaying && player.currentPosition >= b) player.seekTo(a)
+        }
 
         // listening time & play counts
         val id = currentId
@@ -196,7 +299,15 @@ class PlaybackService : MediaLibraryService() {
             currentId = mediaItem?.mediaId?.toLongOrNull()
             listenedMs = 0; counted = false
             loadWidgetLyrics()
-            if (Settings.crossfadeMs.value > 0) player.volume = 0f
+            if (effectiveFade() > 0) player.volume = 0f
+            // counted repeats / A-B loop belong to one song
+            val rs = RepeatState.state.value
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && rs.timesLeft > 0 && rs.songId == currentId) {
+                RepeatState.consumeRepeat()
+            } else if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && (rs.songId != null || rs.loopA != null)) {
+                RepeatState.reset()
+            }
+            ensureLinkedNext()
 
             // jump back to where a long track was left
             val id = currentId
@@ -220,7 +331,17 @@ class PlaybackService : MediaLibraryService() {
             updateWidget()
         }
 
-        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = updateWidget()
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (shuffleModeEnabled) rebuildShuffle(force = true)
+            updateWidget()
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                albumInOrder = computeAlbumInOrder()
+                if (player.shuffleModeEnabled) rebuildShuffle(force = false)
+            }
+        }
         override fun onRepeatModeChanged(repeatMode: Int) = updateWidget()
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = updateWidget()
 

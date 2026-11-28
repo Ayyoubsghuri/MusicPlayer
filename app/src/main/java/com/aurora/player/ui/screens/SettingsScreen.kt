@@ -12,6 +12,8 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.ColorLens
@@ -50,6 +52,7 @@ fun SettingsScreen(
     onImport: (android.net.Uri) -> Unit,
     onDuplicates: () -> Unit = {},
     onWidget: () -> Unit = {},
+    onTranslationChanged: () -> Unit = {},
 ) {
     val crossfade by Settings.crossfadeMs.collectAsState()
     val leveling by Settings.leveling.collectAsState()
@@ -62,6 +65,10 @@ fun SettingsScreen(
     val lyricFont by Settings.lyricFont.collectAsState()
     val lyricSize by Settings.lyricSize.collectAsState()
     val lyricColor by Settings.lyricColor.collectAsState()
+    val smartFade by Settings.smartCrossfade.collectAsState()
+    val skipS by Settings.skipSeconds.collectAsState()
+    val autoTr by Settings.autoTranslate.collectAsState()
+    val trTo by Settings.translateTo.collectAsState()
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(onExport) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(onImport) }
@@ -78,6 +85,10 @@ fun SettingsScreen(
                 onValueChange = { Settings.setCrossfade(((it * 12).toInt()) * 1000) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
+            SwitchRow("Smart fade", "No fading while a full album plays in order — keeps gapless albums seamless", Icons.Rounded.Album, smartFade, Settings::setSmartCrossfade)
+            Divider()
+            SettingRow("Jump buttons", "Skip back / forward in the player", Icons.Rounded.Forward10)
+            ChipRow(listOf(0 to "Off", 5 to "5 s", 10 to "10 s", 15 to "15 s", 30 to "30 s"), skipS, Settings::setSkipSeconds)
             Divider()
             SwitchRow("Volume levelling", "Keeps every song at a similar loudness", Icons.Rounded.VolumeUp, leveling, Settings::setLeveling)
             Divider()
@@ -101,6 +112,13 @@ fun SettingsScreen(
             Divider()
             SettingRow("Color", null, Icons.Rounded.ColorLens)
             ChipRow(Settings.LyricColor.entries.map { it to it.label }, lyricColor, Settings::setLyricColor)
+            Divider()
+            SwitchRow("Translate lyrics automatically", "On-device Google translator · language pack downloads once, then works offline", Icons.Rounded.Translate, autoTr) {
+                Settings.setAutoTranslate(it); onTranslationChanged()
+            }
+            if (autoTr) {
+                ChipRow(com.aurora.player.lyrics.LyricTranslator.targets, trTo, { Settings.setTranslateTo(it); onTranslationChanged() })
+            }
             Divider()
             SettingRow("Share lyric cards", "In the lyrics, long-press a line, tap more lines, then Share", Icons.Rounded.IosShare)
         }

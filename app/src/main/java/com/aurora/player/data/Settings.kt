@@ -73,6 +73,34 @@ object Settings {
     fun setLyricSize(v: Float) { _lyricSize.value = v; prefs.edit().putFloat("l_size", v).apply() }
     fun setLyricColor(v: LyricColor) { _lyricColor.value = v; prefs.edit().putString("l_color", v.name).apply() }
 
+    // ---- playback extras ----
+    private val _smartCrossfade = MutableStateFlow(true)
+    /** Turn fades off automatically while a full album plays in order. */
+    val smartCrossfade: StateFlow<Boolean> = _smartCrossfade.asStateFlow()
+    private val _skipSeconds = MutableStateFlow(10)
+    val skipSeconds: StateFlow<Int> = _skipSeconds.asStateFlow()
+    private val _links = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    /** song -> song that must always play right after it */
+    val links: StateFlow<Map<Long, Long>> = _links.asStateFlow()
+
+    fun setSmartCrossfade(v: Boolean) { _smartCrossfade.value = v; prefs.edit().putBoolean("smart_xfade", v).apply() }
+    fun setSkipSeconds(v: Int) { _skipSeconds.value = v; prefs.edit().putInt("skip_s", v).apply() }
+    fun setLink(from: Long, to: Long?) {
+        val m = _links.value.toMutableMap()
+        if (to == null) m.remove(from) else m[from] = to
+        _links.value = m
+        prefs.edit().putString("links", m.entries.joinToString(",") { "${it.key}>${it.value}" }).apply()
+    }
+
+    // ---- lyric translation ----
+    private val _autoTranslate = MutableStateFlow(false)
+    val autoTranslate: StateFlow<Boolean> = _autoTranslate.asStateFlow()
+    private val _translateTo = MutableStateFlow("")
+    /** ML Kit language code; "" = phone language */
+    val translateTo: StateFlow<String> = _translateTo.asStateFlow()
+    fun setAutoTranslate(v: Boolean) { _autoTranslate.value = v; prefs.edit().putBoolean("auto_tr", v).apply() }
+    fun setTranslateTo(v: String) { _translateTo.value = v; prefs.edit().putString("tr_to", v).apply() }
+
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.getSharedPreferences("aurora", Context.MODE_PRIVATE)
@@ -92,7 +120,14 @@ object Settings {
         _widgetCover.value = prefs.getBoolean("w_cover", true)
         _lyricFont.value = runCatching { LyricFont.valueOf(prefs.getString("l_font", "Inter")!!) }.getOrDefault(LyricFont.Inter)
         _lyricSize.value = prefs.getFloat("l_size", 1f)
-        _lyricColor.value = runCatching { LyricColor.valueOf(prefs.getString("l_color", "White")!!) }.getOrDefault(LyricColor.White)
+        _smartCrossfade.value = prefs.getBoolean("smart_xfade", true)
+        _skipSeconds.value = prefs.getInt("skip_s", 10)
+        _links.value = prefs.getString("links", "")!!.split(',').mapNotNull {
+            val p = it.split('>'); if (p.size == 2) (p[0].toLongOrNull() ?: return@mapNotNull null) to (p[1].toLongOrNull() ?: return@mapNotNull null) else null
+        }.toMap()
+        _autoTranslate.value = prefs.getBoolean("auto_tr", false)
+        _translateTo.value = prefs.getString("tr_to", "")!!
+                _lyricColor.value = runCatching { LyricColor.valueOf(prefs.getString("l_color", "White")!!) }.getOrDefault(LyricColor.White)
     }
 
     val raw: SharedPreferences get() = prefs
@@ -154,4 +189,29 @@ object SleepTimer {
     fun cancel() { _state.value = State() }
 
     internal fun set(s: State) { _state.value = s }
+}
+
+
+/** Counted repeats and A–B section loop, shared between UI and service. */
+object RepeatState {
+    data class State(
+        /** extra plays left for the current song (0 = off) */
+        val timesLeft: Int = 0,
+        val songId: Long? = null,
+        val loopA: Long? = null,
+        val loopB: Long? = null,
+    )
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    fun repeatSong(songId: Long, times: Int) { _state.value = _state.value.copy(timesLeft = times, songId = songId) }
+    fun setA(ms: Long) { _state.value = _state.value.copy(loopA = ms, loopB = null) }
+    fun setB(ms: Long) {
+        val a = _state.value.loopA ?: return
+        if (ms > a + 500) _state.value = _state.value.copy(loopB = ms)
+    }
+    fun clearLoop() { _state.value = _state.value.copy(loopA = null, loopB = null) }
+    fun consumeRepeat() { _state.value = _state.value.copy(timesLeft = (_state.value.timesLeft - 1).coerceAtLeast(0)) }
+    fun reset() { _state.value = State() }
 }
