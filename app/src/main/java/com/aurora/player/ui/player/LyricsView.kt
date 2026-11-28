@@ -108,7 +108,12 @@ fun LyricsView(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     fadeEdges: Boolean = true,
     showTranslation: Boolean = true,
-    onLongPress: (LyricLine) -> Unit = {},
+    /** Indices of lines picked for sharing; null when not in selection mode. */
+    selection: Set<Int>? = null,
+    /** Long-press starts selection; in selection mode a tap toggles a line. */
+    onSelect: (Int) -> Unit = {},
+    /** Colour of sung / highlighted lyrics. */
+    tint: Color = Color.White,
 ) {
     if (!lyrics.synced) {
         UnsyncedLyrics(lyrics, style, modifier, contentPadding)
@@ -153,8 +158,9 @@ fun LyricsView(
         }
     }
 
-    LaunchedEffect(lyrics, active, userScrolling, viewportWidth, viewportHeight) {
-        if (userScrolling || viewportHeight == 0) return@LaunchedEffect
+    val selecting = selection != null
+    LaunchedEffect(lyrics, active, userScrolling, selecting, viewportWidth, viewportHeight) {
+        if (userScrolling || selecting || viewportHeight == 0) return@LaunchedEffect
         androidx.compose.runtime.withFrameNanos { } // make sure the latest heights are measured
         val focus = active.coerceAtLeast(0)
         val target = targetTop(focus, active) - viewportHeight * anchor
@@ -223,14 +229,21 @@ fun LyricsView(
                         active = active,
                         time = time,
                         style = style,
-                        userScrolling = userScrolling,
+                        userScrolling = userScrolling || selecting,
                         showTranslation = showTranslation,
-                        onLongPress = { onLongPress(line) },
+                        selecting = selecting,
+                        selected = selection?.contains(i) == true,
+                        tint = tint,
+                        onLongPress = { if (!line.isInterlude) onSelect(i) },
                         onClick = {
-                            onSeek(line.startMs)
-                            resumeJob?.cancel()
-                            userScrolling = false
-                            scope.launch { userOffset.animateTo(0f, spring(stiffness = 120f, dampingRatio = 0.9f)) }
+                            if (selecting) {
+                                if (!line.isInterlude) onSelect(i)
+                            } else {
+                                onSeek(line.startMs)
+                                resumeJob?.cancel()
+                                userScrolling = false
+                                scope.launch { userOffset.animateTo(0f, spring(stiffness = 120f, dampingRatio = 0.9f)) }
+                            }
                         },
                     )
                 }
@@ -267,10 +280,13 @@ private fun LyricLineItem(
     style: TextStyle,
     userScrolling: Boolean,
     showTranslation: Boolean,
+    selecting: Boolean,
+    selected: Boolean,
+    tint: Color,
     onLongPress: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val isActive = index == active
+    val isActive = index == active && !selecting
     if (line.isInterlude) {
         InterludeDots(line, isActive, time)
         return
@@ -278,6 +294,7 @@ private fun LyricLineItem(
     val distance = if (active < 0) index + 1 else abs(index - active)
     val alpha by animateFloatAsState(
         targetValue = when {
+            selecting -> if (selected) 1f else 0.38f
             isActive -> 1f
             userScrolling -> 0.55f
             else -> DIM_ALPHA
@@ -296,7 +313,7 @@ private fun LyricLineItem(
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val pressBg by animateFloatAsState(if (pressed) 0.10f else 0f, tween(160), label = "press")
+    val pressBg by animateFloatAsState(if (selected) 0.16f else if (pressed) 0.10f else 0f, tween(160), label = "press")
     val rtl = remember(line.text) { !java.text.Bidi(line.text, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseIsLeftToRight() }
 
     Box(
@@ -315,7 +332,7 @@ private fun LyricLineItem(
             .then(if (blur > 0.1.dp) Modifier.blur(blur, BlurredEdgeTreatment.Unbounded) else Modifier)
     ) {
         Column {
-            SungText(line, isActive, time, style)
+            SungText(line, isActive, time, style, tint)
             if (showTranslation && line.translation != null) {
                 Text(
                     line.translation,
@@ -325,7 +342,7 @@ private fun LyricLineItem(
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                         textDirection = TextDirection.Content,
                     ),
-                    color = Color.White.copy(alpha = if (isActive) 0.72f else 1f),
+                    color = tint.copy(alpha = if (isActive) 0.72f else 1f),
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -356,7 +373,7 @@ private class LineCache {
  * so shaping and bidi order (Arabic, Hebrew, mixed with Latin) are exactly those of the normal line.
  */
 @Composable
-private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style: TextStyle) {
+private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style: TextStyle, lit: Color = Color.White) {
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val cache = remember(line, style) { LineCache() }
     val density = LocalDensity.current
@@ -380,7 +397,7 @@ private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style:
             .drawBehind {
                 val r = cache.layout ?: return@drawBehind
                 if (!isActive || line.words.isEmpty()) {
-                    drawText(r, color = Color.White)
+                    drawText(r, color = lit)
                     return@drawBehind
                 }
                 val words = cache.words ?: wordBoxes(line, r, cache).also { cache.words = it }
@@ -388,21 +405,21 @@ private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style:
                 if (cache.fallback) {
                     // can't place words reliably: fill the whole line with its overall progress
                     val p = ((t - line.startMs).toFloat() / (line.endMs - line.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
-                    drawText(r, color = Color.White.copy(alpha = DIM_ALPHA + (1 - DIM_ALPHA) * p))
+                    drawText(r, color = lit.copy(alpha = DIM_ALPHA + (1 - DIM_ALPHA) * p))
                     return@drawBehind
                 }
-                val dim = Color.White.copy(alpha = DIM_ALPHA)
+                val dim = lit.copy(alpha = DIM_ALPHA)
                 for (w in words) {
                     val span = (w.endMs - w.startMs).coerceAtLeast(1)
                     val p = ((t - w.startMs).toFloat() / span).coerceIn(0f, 1f)
                     val eased = 1f - (1f - p) * (1f - p) * (1f - p)
                     val glow = if (span >= 1000 && p > 0f && p < 1f) sin(PI * p).toFloat() else 0f
                     val width = (w.right - w.left).coerceAtLeast(1f)
-                    val shadow = if (glow > 0.02f) Shadow(Color.White.copy(alpha = 0.6f * glow), Offset.Zero, 22f * glow) else null
+                    val shadow = if (glow > 0.02f) Shadow(lit.copy(alpha = 0.6f * glow), Offset.Zero, 22f * glow) else null
                     clipRect(w.left - 1f, w.top - liftPx * 2 - 24f, w.right + 1f, w.bottom + 24f) {
                         translate(0f, -liftPx * eased) {
                             when {
-                                p >= 1f -> drawText(r, color = Color.White, shadow = shadow)
+                                p >= 1f -> drawText(r, color = lit, shadow = shadow)
                                 p <= 0f -> drawText(r, color = dim)
                                 else -> {
                                     val fill = if (w.rtl) 1f - p else p
@@ -410,9 +427,9 @@ private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style:
                                     val a = (fill - f).coerceIn(0f, 1f)
                                     val b = (fill + f).coerceIn(a, 1f)
                                     val brush = if (!w.rtl) Brush.horizontalGradient(
-                                        0f to Color.White, a to Color.White, b to dim, 1f to dim, startX = w.left, endX = w.right,
+                                        0f to lit, a to lit, b to dim, 1f to dim, startX = w.left, endX = w.right,
                                     ) else Brush.horizontalGradient(
-                                        0f to dim, a to dim, b to Color.White, 1f to Color.White, startX = w.left, endX = w.right,
+                                        0f to dim, a to dim, b to lit, 1f to lit, startX = w.left, endX = w.right,
                                     )
                                     drawText(r, brush = brush, shadow = shadow)
                                 }

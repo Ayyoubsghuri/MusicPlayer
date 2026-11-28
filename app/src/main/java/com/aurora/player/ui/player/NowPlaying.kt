@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Timer
@@ -129,7 +130,7 @@ class NowPlayingActions(
     val onRetryLyrics: () -> Unit,
     val onImportLyrics: (android.net.Uri) -> Unit,
     val onMode: (PlayerMode) -> Unit,
-    val onShareLine: (com.aurora.player.lyrics.LyricLine) -> Unit = {},
+    val onShareLines: (List<com.aurora.player.lyrics.LyricLine>) -> Unit = {},
     val onOptions: () -> Unit = {},
 )
 
@@ -234,10 +235,12 @@ fun NowPlayingScreen(
     expanded: Boolean = false,
     onToggleExpanded: () -> Unit = {},
 ) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalLyricTint provides colors.vibrant.withLightness(0.82f)) {
     Box(modifier.fillMaxSize()) {
         AnimatedBackdrop(song, colors, Modifier.fillMaxSize())
         if (landscape) LandscapePlayer(song, colors, state, position, lyrics, actions, hideArt, onArtBounds, dragHandle)
         else PortraitPlayer(song, colors, state, queue, position, lyrics, mode, actions, hideArt, onArtBounds, dragHandle, expanded, onToggleExpanded)
+    }
     }
 }
 
@@ -532,6 +535,19 @@ fun LyricsPanel(
     }
     val showTranslation by com.aurora.player.data.Settings.showTranslation.collectAsState()
     var offset by remember(songId) { mutableLongStateOf(songId?.let { com.aurora.player.data.Settings.lyricOffset(it) } ?: 0L) }
+    // look chosen in Settings → Lyrics
+    val font by com.aurora.player.data.Settings.lyricFont.collectAsState()
+    val sizeScale by com.aurora.player.data.Settings.lyricSize.collectAsState()
+    val colorChoice by com.aurora.player.data.Settings.lyricColor.collectAsState()
+    val styled = remember(style, font, sizeScale) { lyricStyle(style, font, sizeScale) }
+    val tint = when (colorChoice) {
+        com.aurora.player.data.Settings.LyricColor.White -> Color.White
+        com.aurora.player.data.Settings.LyricColor.Cream -> Color(0xFFF6E7C9)
+        com.aurora.player.data.Settings.LyricColor.Cover -> LocalLyricTint.current
+    }
+    // multi-line selection for sharing
+    var selection by remember(songId) { mutableStateOf<Set<Int>?>(null) }
+    androidx.activity.compose.BackHandler(enabled = selection != null) { selection = null }
     when (lyrics) {
         is LyricsResult.Found -> Box(modifier) {
             LyricsView(
@@ -539,12 +555,54 @@ fun LyricsPanel(
                 // positive offset = lyrics appear later
                 position = { position() - offset },
                 onSeek = { actions.onSeek((it + offset).coerceAtLeast(0)) },
-                style = style,
+                style = styled,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = padding,
                 showTranslation = showTranslation,
-                onLongPress = actions.onShareLine,
+                selection = selection,
+                onSelect = { i ->
+                    val cur = selection ?: emptySet()
+                    val next = if (i in cur) cur - i else if (cur.size < 8) cur + i else cur
+                    selection = next.ifEmpty { null }
+                },
+                tint = tint,
             )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selection != null,
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
+                exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+            ) {
+                val n = selection?.size ?: 0
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C1A1D).copy(alpha = 0.95f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                        .padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PressIcon(Icons.Rounded.Close, { selection = null }, size = 40.dp, iconSize = 20.dp, contentDescription = "Cancel")
+                    Text(
+                        if (n == 1) "1 line · tap more" else "$n lines",
+                        style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+                        color = Color.White, modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable {
+                                val picked = selection.orEmpty().sorted().mapNotNull { lyrics.lyrics.lines.getOrNull(it) }
+                                selection = null
+                                if (picked.isNotEmpty()) actions.onShareLines(picked)
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                    ) {
+                        Text("Share", style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = 15.sp), color = Color.Black)
+                    }
+                }
+            }
             if (lyrics.lyrics.synced && songId != null) {
                 LyricTiming(
                     offset = offset,
@@ -575,6 +633,22 @@ fun LyricsPanel(
         }
     }
 }
+
+/** Lyric typography from the user's choice (font family / weight / size). */
+fun lyricStyle(base: TextStyle, font: com.aurora.player.data.Settings.LyricFont, scale: Float): TextStyle {
+    val (family, weight) = when (font) {
+        com.aurora.player.data.Settings.LyricFont.Inter -> Inter to FontWeight.ExtraBold
+        com.aurora.player.data.Settings.LyricFont.Light -> Inter to FontWeight.Medium
+        com.aurora.player.data.Settings.LyricFont.Mono -> Mono to FontWeight.Medium
+        com.aurora.player.data.Settings.LyricFont.Serif -> androidx.compose.ui.text.font.FontFamily.Serif to FontWeight.Bold
+        com.aurora.player.data.Settings.LyricFont.Condensed ->
+            androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)) to FontWeight.Bold
+    }
+    return base.copy(fontFamily = family, fontWeight = weight, fontSize = base.fontSize * scale, lineHeight = base.lineHeight * scale)
+}
+
+/** Colour used when "Cover color" lyrics are chosen. */
+val LocalLyricTint = androidx.compose.runtime.compositionLocalOf { Color.White }
 
 /** Small clock button; opens − / + controls to shift lyrics when they're early or late. */
 @Composable

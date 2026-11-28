@@ -98,6 +98,7 @@ fun AuroraApp(vm: MainViewModel) {
     var page by rememberSaveable { mutableStateOf(Page.None) }
     var optionsOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    var shareLines by remember { mutableStateOf<List<com.aurora.player.lyrics.LyricLine>?>(null) }
     // Android's own "allow Aurora to move this to trash?" dialog
     val deleteReq by vm.deleteRequest.collectAsStateWithLifecycle()
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -248,11 +249,7 @@ fun AuroraApp(vm: MainViewModel) {
                     onRetryLyrics = vm::retryLyrics,
                     onImportLyrics = vm::importLyrics,
                     onMode = { mode = it },
-                    onShareLine = { line ->
-                        current?.let { song ->
-                            scope.launch { com.aurora.player.ui.share.LyricShare.share(context, song, line.text, line.translation, colors) }
-                        }
-                    },
+                    onShareLines = { lines -> shareLines = lines },
                     onOptions = { optionsOpen = true },
                 ),
                 modifier = Modifier
@@ -306,6 +303,19 @@ fun AuroraApp(vm: MainViewModel) {
                 onSave = { vm.editInfo(song, it); editing = false },
                 onDismiss = { editing = false },
             )
+        }
+
+        // Lyric card studio
+        androidx.compose.animation.AnimatedVisibility(
+            visible = shareLines != null && current != null,
+            enter = androidx.compose.animation.slideInVertically { it } + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutVertically { it } + androidx.compose.animation.fadeOut(),
+        ) {
+            val lines = shareLines
+            val song = current
+            if (lines != null && song != null) {
+                com.aurora.player.ui.share.ShareStudio(song, lines, colors, onClose = { shareLines = null })
+            }
         }
 
         // Full pages

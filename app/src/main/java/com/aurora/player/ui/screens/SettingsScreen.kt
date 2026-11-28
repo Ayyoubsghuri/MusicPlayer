@@ -12,6 +12,10 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.CopyAll
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
@@ -55,6 +59,9 @@ fun SettingsScreen(
     val animatedArt by Settings.animatedArt.collectAsState()
     val translation by Settings.showTranslation.collectAsState()
     val eqOn by Settings.eqEnabled.collectAsState()
+    val lyricFont by Settings.lyricFont.collectAsState()
+    val lyricSize by Settings.lyricSize.collectAsState()
+    val lyricColor by Settings.lyricColor.collectAsState()
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(onExport) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(onImport) }
@@ -83,6 +90,19 @@ fun SettingsScreen(
             SwitchRow("Moving artwork", "Artwork slowly drifts while playing", Icons.Rounded.AutoAwesome, animatedArt, Settings::setAnimatedArt)
             Divider()
             SwitchRow("Show translations", "Second lyric line from translated .lrc files", Icons.Rounded.Translate, translation, Settings::setShowTranslation)
+        }
+
+        Section("Lyrics") {
+            SettingRow("Font", null, Icons.Rounded.TextFields)
+            ChipRow(Settings.LyricFont.entries.map { it to it.label }, lyricFont, Settings::setLyricFont)
+            Divider()
+            SettingRow("Size", null, Icons.Rounded.FormatSize)
+            ChipRow(listOf(0.85f to "Small", 1f to "Normal", 1.15f to "Large", 1.3f to "Huge"), lyricSize, Settings::setLyricSize)
+            Divider()
+            SettingRow("Color", null, Icons.Rounded.ColorLens)
+            ChipRow(Settings.LyricColor.entries.map { it to it.label }, lyricColor, Settings::setLyricColor)
+            Divider()
+            SettingRow("Share lyric cards", "In the lyrics, long-press a line, tap more lines, then Share", Icons.Rounded.IosShare)
         }
 
         Section("Library") {

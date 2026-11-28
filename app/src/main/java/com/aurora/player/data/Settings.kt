@@ -58,6 +58,21 @@ object Settings {
     fun setWidgetLyrics(v: Boolean) { _widgetLyrics.value = v; prefs.edit().putBoolean("w_lyrics", v).apply() }
     fun setWidgetCover(v: Boolean) { _widgetCover.value = v; prefs.edit().putBoolean("w_cover", v).apply() }
 
+    // ---- lyrics look ----
+    enum class LyricFont(val label: String) { Inter("Bold"), Serif("Serif"), Mono("Mono"), Condensed("Condensed"), Light("Light") }
+    enum class LyricColor(val label: String) { White("White"), Cream("Warm"), Cover("Cover color") }
+
+    private val _lyricFont = MutableStateFlow(LyricFont.Inter)
+    val lyricFont: StateFlow<LyricFont> = _lyricFont.asStateFlow()
+    private val _lyricSize = MutableStateFlow(1f)
+    val lyricSize: StateFlow<Float> = _lyricSize.asStateFlow()
+    private val _lyricColor = MutableStateFlow(LyricColor.White)
+    val lyricColor: StateFlow<LyricColor> = _lyricColor.asStateFlow()
+
+    fun setLyricFont(v: LyricFont) { _lyricFont.value = v; prefs.edit().putString("l_font", v.name).apply() }
+    fun setLyricSize(v: Float) { _lyricSize.value = v; prefs.edit().putFloat("l_size", v).apply() }
+    fun setLyricColor(v: LyricColor) { _lyricColor.value = v; prefs.edit().putString("l_color", v.name).apply() }
+
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.getSharedPreferences("aurora", Context.MODE_PRIVATE)
@@ -75,6 +90,9 @@ object Settings {
         _widgetOpacity.value = prefs.getInt("w_opacity", 100)
         _widgetLyrics.value = prefs.getBoolean("w_lyrics", true)
         _widgetCover.value = prefs.getBoolean("w_cover", true)
+        _lyricFont.value = runCatching { LyricFont.valueOf(prefs.getString("l_font", "Inter")!!) }.getOrDefault(LyricFont.Inter)
+        _lyricSize.value = prefs.getFloat("l_size", 1f)
+        _lyricColor.value = runCatching { LyricColor.valueOf(prefs.getString("l_color", "White")!!) }.getOrDefault(LyricColor.White)
     }
 
     val raw: SharedPreferences get() = prefs
