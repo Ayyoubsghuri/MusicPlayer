@@ -40,6 +40,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Status text while "fetch missing covers" runs. */
     val coverProgress: StateFlow<String?> = _coverProgress.asStateFlow()
 
+    private val _openPlayer = MutableStateFlow(0)
+    /** Bumped when something outside (widget tap) asks to show the full player. */
+    val openPlayer: StateFlow<Int> = _openPlayer.asStateFlow()
+    fun requestOpenPlayer() { _openPlayer.value++ }
+
     private val _toast = MutableStateFlow<String?>(null)
     val toast: StateFlow<String?> = _toast.asStateFlow()
     fun toastShown() { _toast.value = null }

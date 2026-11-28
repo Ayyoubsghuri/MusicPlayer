@@ -80,6 +80,17 @@ object Stats {
     }
 
     @Synchronized
+    fun toggleFavorite(songId: Long): Boolean {
+        val s = _state.value
+        val list = s.playlists["Favorites"].orEmpty()
+        val liked = songId !in list
+        _state.value = s.copy(playlists = s.playlists + ("Favorites" to if (liked) list + songId else list - songId))
+        dirty = true
+        flush()
+        return liked
+    }
+
+    @Synchronized
     fun flush() {
         if (!dirty || !::file.isInitialized) return
         runCatching {

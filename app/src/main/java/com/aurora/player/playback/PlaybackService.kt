@@ -59,8 +59,14 @@ class PlaybackService : MediaLibraryService() {
     private var lastTick = 0L
     private var tickCount = 0
 
+    // lyrics for the widget's live line
+    private val lyricsRepo by lazy { com.aurora.player.lyrics.LyricsRepository(this) }
+    private var widgetLyrics: com.aurora.player.lyrics.Lyrics? = null
+    private var lyricsJob: kotlinx.coroutines.Job? = null
+
     override fun onCreate() {
         super.onCreate()
+        instance = this
         Settings.init(this)
         Stats.init(this)
 
@@ -142,6 +148,7 @@ class PlaybackService : MediaLibraryService() {
         if (tickCount % 10 == 0) { // every second
             if (id != null && pendingStatsMs > 0) { Stats.addListening(id, pendingStatsMs); pendingStatsMs = 0 }
             checkSleepTimer()
+            if (player.isPlaying) updateWidget()
         }
         if (tickCount % 50 == 0) { // every 5 seconds
             saveState()
@@ -184,6 +191,7 @@ class PlaybackService : MediaLibraryService() {
             }
             currentId = mediaItem?.mediaId?.toLongOrNull()
             listenedMs = 0; counted = false
+            loadWidgetLyrics()
             if (Settings.crossfadeMs.value > 0) player.volume = 0f
 
             // jump back to where a long track was left
@@ -208,6 +216,10 @@ class PlaybackService : MediaLibraryService() {
             updateWidget()
         }
 
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = updateWidget()
+        override fun onRepeatModeChanged(repeatMode: Int) = updateWidget()
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) = updateWidget()
+
         override fun onAudioSessionIdChanged(audioSessionId: Int) = AudioFx.attach(audioSessionId)
     }
 
@@ -216,15 +228,62 @@ class PlaybackService : MediaLibraryService() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = AudioFx.detectDevice(this@PlaybackService)
     }
 
+    private fun loadWidgetLyrics() {
+        widgetLyrics = null
+        lyricsJob?.cancel()
+        val id = currentId ?: return
+        lyricsJob = scope.launch {
+            val song = songs().firstOrNull { it.id == id } ?: return@launch
+            val res = runCatching { lyricsRepo.load(song) }.getOrNull()
+            widgetLyrics = (res as? com.aurora.player.lyrics.LyricsResult.Found)?.lyrics?.takeIf { it.synced }
+            updateWidget()
+        }
+    }
+
     private fun updateWidget() {
+        if (!PlayerWidget.hasWidgets(this)) return
         val md = player.currentMediaItem?.mediaMetadata
-        PlayerWidget.push(
+        val id = currentId
+        val pos = player.currentPosition
+        var line: String? = null
+        var next: String? = null
+        widgetLyrics?.let { lyr ->
+            val t = pos - (id?.let { Settings.lyricOffset(it) } ?: 0L)
+            val idx = lyr.activeIndex(t)
+            fun text(i: Int) = lyr.lines.getOrNull(i)?.let { if (it.isInterlude) "\u2022 \u2022 \u2022" else it.text }
+            line = if (idx < 0) "\u2022 \u2022 \u2022" else text(idx)
+            next = lyr.lines.drop(idx + 1).firstOrNull { !it.isInterlude }?.text
+        }
+        com.aurora.player.widget.PlayerWidget.push(
             this,
-            title = md?.title?.toString(),
-            artist = md?.artist?.toString(),
-            artUri = md?.artworkUri,
-            isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING),
+            com.aurora.player.widget.WidgetState(
+                title = md?.title?.toString(),
+                artist = md?.artist?.toString(),
+                artUri = md?.artworkUri,
+                isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING),
+                shuffle = player.shuffleModeEnabled,
+                repeatMode = player.repeatMode,
+                liked = id != null && Stats.state.value.playlists["Favorites"].orEmpty().contains(id),
+                line = line,
+                nextLine = next,
+                positionMs = pos.coerceAtLeast(0),
+                durationMs = player.duration.coerceAtLeast(0),
+            ),
         )
+    }
+
+    /** Buttons on the home-screen widget that aren't standard media keys. */
+    fun onWidgetAction(action: String) {
+        when (action) {
+            PlayerWidget.ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+            PlayerWidget.ACTION_REPEAT -> player.repeatMode = when (player.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+            PlayerWidget.ACTION_LIKE -> currentId?.let { Stats.toggleFavorite(it) }
+        }
+        updateWidget()
     }
 
     // ---------------------------------------------------------------- library (Android Auto, resumption)
@@ -333,6 +392,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        instance = null
         saveState()
         Stats.flush()
         handler.removeCallbacksAndMessages(null)
@@ -349,5 +409,7 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val ROOT = "root"
+        @Volatile var instance: PlaybackService? = null
+            private set
     }
 }

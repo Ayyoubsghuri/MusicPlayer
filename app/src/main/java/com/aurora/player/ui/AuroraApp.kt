@@ -114,6 +114,11 @@ fun AuroraApp(vm: MainViewModel) {
     fun open() = scope.launch { expansion.animateTo(1f, sheetSpring) }
     fun close() = scope.launch { expansion.animateTo(0f, sheetSpring) }
 
+    val openRequest by vm.openPlayer.collectAsStateWithLifecycle()
+    LaunchedEffect(openRequest, current != null) {
+        if (openRequest > 0 && current != null) expansion.animateTo(1f, sheetSpring)
+    }
+
     // Nothing playing any more -> fold the player away.
     LaunchedEffect(current == null) { if (current == null) expansion.snapTo(0f) }
 
