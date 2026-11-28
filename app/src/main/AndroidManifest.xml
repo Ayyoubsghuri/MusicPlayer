@@ -72,6 +72,16 @@
             android:name=".widget.WidgetActionReceiver"
             android:exported="false" />
 
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="Widget style"
+            android:theme="@style/Theme.Aurora">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

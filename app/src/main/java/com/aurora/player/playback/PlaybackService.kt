@@ -103,6 +103,10 @@ class PlaybackService : MediaLibraryService() {
                 if (st.waitingForSongEnd) player.pauseAtEndOfMediaItems = true
             }
         }
+        scope.launch {
+            combine(Settings.widgetStyle, Settings.widgetOpacity, Settings.widgetLyrics, Settings.widgetCover) { _, _, _, _ -> }
+                .collect { PlayerWidget.refresh(this@PlaybackService) }
+        }
         handler.post(ticker)
     }
 
@@ -259,6 +263,7 @@ class PlaybackService : MediaLibraryService() {
             com.aurora.player.widget.WidgetState(
                 title = md?.title?.toString(),
                 artist = md?.artist?.toString(),
+                songId = id,
                 artUri = md?.artworkUri,
                 isPlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING),
                 shuffle = player.shuffleModeEnabled,
@@ -272,18 +277,38 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
-    /** Buttons on the home-screen widget that aren't standard media keys. */
+    /** Every button on the home-screen widget. */
     fun onWidgetAction(action: String) {
-        when (action) {
-            PlayerWidget.ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
-            PlayerWidget.ACTION_REPEAT -> player.repeatMode = when (player.repeatMode) {
-                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                else -> Player.REPEAT_MODE_OFF
+        scope.launch {
+            if (player.mediaItemCount == 0) restoreQueue()
+            when (action) {
+                PlayerWidget.ACTION_PLAY -> if (player.isPlaying) player.pause() else {
+                    if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                }
+                PlayerWidget.ACTION_NEXT -> player.seekToNext()
+                PlayerWidget.ACTION_PREV -> player.seekToPrevious()
+                PlayerWidget.ACTION_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                PlayerWidget.ACTION_REPEAT -> player.repeatMode = when (player.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                PlayerWidget.ACTION_LIKE -> currentId?.let { Stats.toggleFavorite(it) }
             }
-            PlayerWidget.ACTION_LIKE -> currentId?.let { Stats.toggleFavorite(it) }
+            updateWidget()
         }
-        updateWidget()
+    }
+
+    /** Bring back the last queue (used when the widget/headset wakes Aurora up). */
+    private suspend fun restoreQueue() {
+        val (ids, index, pos) = Settings.savedQueue() ?: return
+        val byId = songs().associateBy { it.id }
+        val items = ids.mapNotNull { byId[it]?.toMediaItem() }
+        if (items.isEmpty()) return
+        player.setMediaItems(items, index.coerceIn(0, items.size - 1), pos)
+        player.prepare()
     }
 
     // ---------------------------------------------------------------- library (Android Auto, resumption)

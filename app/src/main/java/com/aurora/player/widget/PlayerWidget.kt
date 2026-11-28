@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,20 +16,31 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.view.KeyEvent
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.util.Size
+import android.view.View
 import android.widget.RemoteViews
+import androidx.core.graphics.ColorUtils
 import androidx.media3.common.Player
-import androidx.media3.session.MediaButtonReceiver
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.palette.graphics.Palette
 import com.aurora.player.MainActivity
 import com.aurora.player.R
+import com.aurora.player.data.Settings
 import com.aurora.player.playback.PlaybackService
+import com.google.common.util.concurrent.MoreExecutors
 import java.util.concurrent.Executors
 
 /** Everything the widget shows. */
 data class WidgetState(
     val title: String? = null,
     val artist: String? = null,
+    val songId: Long? = null,
     val artUri: Uri? = null,
     val isPlaying: Boolean = false,
     val shuffle: Boolean = false,
@@ -42,24 +54,19 @@ data class WidgetState(
 )
 
 /**
- * Home-screen player: blurred artwork background, live lyric line, progress and controls.
- * Small sizes get a one-row layout, taller sizes get the full card.
+ * Home-screen player: artwork background (blurred / colour / glass / dark, adjustable opacity), live lyric line,
+ * progress and controls. Small sizes get a one-row layout. Every button works even when Aurora is closed.
  */
 class PlayerWidget : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val p = context.getSharedPreferences("aurora_widget", Context.MODE_PRIVATE)
-        render(
-            context,
-            last ?: WidgetState(
-                title = p.getString("title", null), artist = p.getString("artist", null),
-                artUri = p.getString("art", null)?.let(Uri::parse),
-            ),
-        )
+        Settings.init(context)
+        render(context, current(context))
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, newOptions: Bundle) {
-        render(context, last ?: WidgetState())
+        Settings.init(context)
+        render(context, current(context))
     }
 
     companion object {
@@ -67,14 +74,27 @@ class PlayerWidget : AppWidgetProvider() {
         @Volatile private var last: WidgetState? = null
         private var lastKey: String? = null
         private var art: Bitmap? = null
-        private var bg: Bitmap? = null
+        private var blurred: Bitmap? = null
+        private var tint: Int = 0xFF2A2326.toInt()
         private var idsCheckedAt = 0L
         private var lastRender = 0L
         private var hasIds = false
 
+        const val ACTION_PLAY = "com.aurora.player.widget.PLAY"
+        const val ACTION_NEXT = "com.aurora.player.widget.NEXT"
+        const val ACTION_PREV = "com.aurora.player.widget.PREV"
         const val ACTION_SHUFFLE = "com.aurora.player.widget.SHUFFLE"
         const val ACTION_REPEAT = "com.aurora.player.widget.REPEAT"
         const val ACTION_LIKE = "com.aurora.player.widget.LIKE"
+
+        private fun current(context: Context): WidgetState = last ?: run {
+            val p = context.getSharedPreferences("aurora_widget", Context.MODE_PRIVATE)
+            WidgetState(
+                title = p.getString("title", null), artist = p.getString("artist", null),
+                songId = p.getLong("song", -1).takeIf { it >= 0 },
+                artUri = p.getString("art", null)?.let(Uri::parse),
+            )
+        }
 
         /** Cheap check (cached for 10 s) so the service doesn't build widgets nobody has placed. */
         fun hasWidgets(context: Context): Boolean {
@@ -97,24 +117,24 @@ class PlayerWidget : AppWidgetProvider() {
             lastRender = System.currentTimeMillis()
             last = state
             if (!hasWidgets(app)) return
-            if (prev?.title != state.title || prev?.artUri != state.artUri) {
+            if (prev?.songId != state.songId) {
                 app.getSharedPreferences("aurora_widget", Context.MODE_PRIVATE).edit()
                     .putString("title", state.title).putString("artist", state.artist)
-                    .putString("art", state.artUri?.toString()).apply()
+                    .putLong("song", state.songId ?: -1).putString("art", state.artUri?.toString()).apply()
             }
             render(app, state)
+        }
+
+        /** Re-draw with the latest settings (style / opacity / toggles changed). */
+        fun refresh(context: Context) {
+            idsCheckedAt = 0
+            render(context.applicationContext, current(context))
         }
 
         private fun render(context: Context, s: WidgetState) {
             worker.execute {
                 runCatching {
-                    val key = s.artUri?.toString()
-                    if (key != lastKey) {
-                        lastKey = key
-                        val src = s.artUri?.let { loadBitmap(context, it) }
-                        art = src?.let { rounded(it, 14f) }
-                        bg = src?.let { soften(it) }
-                    }
+                    ensureArt(context, s)
                     val mgr = AppWidgetManager.getInstance(context)
                     val ids = mgr.getAppWidgetIds(ComponentName(context, PlayerWidget::class.java))
                     for (id in ids) {
@@ -125,18 +145,62 @@ class PlayerWidget : AppWidgetProvider() {
             }
         }
 
+        /** Builds the widget for a preview inside the app (call off the main thread is not needed; art may be stale). */
+        fun preview(context: Context, large: Boolean): RemoteViews {
+            val s = current(context)
+            return build(context, s.copy(line = s.line ?: if (Settings.widgetLyrics.value) "Lyrics appear here as the song plays" else null), large)
+        }
+
+        fun preloadArt(context: Context) = worker.execute { runCatching { ensureArt(context, current(context)) } }
+
+        private fun ensureArt(context: Context, s: WidgetState) {
+            val key = "${s.songId}|${s.artUri}"
+            if (key == lastKey) return
+            lastKey = key
+            val src = loadArt(context, s)
+            art = src?.let { rounded(it) }
+            blurred = src?.let { soften(it) }
+            tint = src?.let { colorOf(it) } ?: 0xFF2A2326.toInt()
+        }
+
         private fun build(context: Context, s: WidgetState, large: Boolean): RemoteViews {
             val v = RemoteViews(context.packageName, if (large) R.layout.widget_player_large else R.layout.widget_player)
+            val opacity = (Settings.widgetOpacity.value.coerceIn(0, 100) * 255 / 100)
+
+            // background style
+            when (Settings.widgetStyle.value) {
+                Settings.WidgetStyle.Blur -> {
+                    val b = blurred
+                    if (b != null) v.setImageViewBitmap(R.id.bg_art, b) else v.setImageViewBitmap(R.id.bg_art, solid(tint))
+                    v.setInt(R.id.scrim, "setImageAlpha", opacity)
+                }
+                Settings.WidgetStyle.Color -> {
+                    v.setImageViewBitmap(R.id.bg_art, solid(tint))
+                    v.setInt(R.id.scrim, "setImageAlpha", opacity / 3)
+                }
+                Settings.WidgetStyle.Glass -> {
+                    v.setImageViewBitmap(R.id.bg_art, solid(0x33FFFFFF))
+                    v.setInt(R.id.scrim, "setImageAlpha", opacity / 2)
+                }
+                Settings.WidgetStyle.Dark -> {
+                    v.setImageViewBitmap(R.id.bg_art, solid(0xFF121212.toInt()))
+                    v.setInt(R.id.scrim, "setImageAlpha", 0)
+                }
+            }
+            v.setInt(R.id.bg_art, "setImageAlpha", opacity)
+            v.setInt(R.id.stroke, "setImageAlpha", if (opacity < 40) 160 else 255)
+
             v.setTextViewText(R.id.title, s.title ?: "Aurora")
+            val showCover = Settings.widgetCover.value
+            v.setViewVisibility(R.id.art, if (showCover) View.VISIBLE else View.GONE)
             if (art != null) v.setImageViewBitmap(R.id.art, art) else v.setImageViewResource(R.id.art, R.drawable.widget_art_placeholder)
-            if (bg != null) v.setImageViewBitmap(R.id.bg_art, bg) else v.setImageViewResource(R.id.bg_art, R.drawable.widget_root_bg)
             v.setImageViewResource(R.id.btn_play, if (s.isPlaying) R.drawable.ic_w_pause_dark else R.drawable.ic_w_play_dark)
             val progress = if (s.durationMs > 0) (s.positionMs * 1000 / s.durationMs).toInt().coerceIn(0, 1000) else 0
             v.setProgressBar(R.id.progress, 1000, progress, false)
 
-            v.setOnClickPendingIntent(R.id.btn_play, mediaButton(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 1))
-            v.setOnClickPendingIntent(R.id.btn_next, mediaButton(context, KeyEvent.KEYCODE_MEDIA_NEXT, 2))
-            v.setOnClickPendingIntent(R.id.btn_prev, mediaButton(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS, 3))
+            v.setOnClickPendingIntent(R.id.btn_play, action(context, ACTION_PLAY, 1))
+            v.setOnClickPendingIntent(R.id.btn_next, action(context, ACTION_NEXT, 2))
+            v.setOnClickPendingIntent(R.id.btn_prev, action(context, ACTION_PREV, 3))
             v.setOnClickPendingIntent(
                 R.id.widget_root,
                 PendingIntent.getActivity(
@@ -144,9 +208,10 @@ class PlayerWidget : AppWidgetProvider() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 ),
             )
-
+            val lyrics = Settings.widgetLyrics.value
             if (large) {
-                v.setTextViewText(R.id.artist, s.artist ?: "Tap to start listening")
+                v.setTextViewText(R.id.artist, s.artist ?: "Tap play to continue")
+                v.setViewVisibility(R.id.lyric_box, if (lyrics) View.VISIBLE else View.INVISIBLE)
                 v.setTextViewText(R.id.lyric, s.line ?: (if (s.title != null) "♪" else ""))
                 v.setTextViewText(R.id.lyric_next, s.nextLine ?: "")
                 v.setTextViewText(R.id.elapsed, time(s.positionMs))
@@ -159,7 +224,7 @@ class PlayerWidget : AppWidgetProvider() {
                 v.setOnClickPendingIntent(R.id.btn_repeat, action(context, ACTION_REPEAT, 5))
                 v.setOnClickPendingIntent(R.id.btn_like, action(context, ACTION_LIKE, 6))
             } else {
-                v.setTextViewText(R.id.lyric, s.line ?: s.artist ?: "Tap to start listening")
+                v.setTextViewText(R.id.lyric, (if (lyrics) s.line else null) ?: s.artist ?: "Tap play to continue")
             }
             return v
         }
@@ -169,13 +234,6 @@ class PlayerWidget : AppWidgetProvider() {
             return "%d:%02d".format(t / 60, t % 60)
         }
 
-        private fun mediaButton(context: Context, keyCode: Int, request: Int): PendingIntent {
-            val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
-                .setComponent(ComponentName(context, MediaButtonReceiver::class.java))
-                .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-            return PendingIntent.getBroadcast(context, request, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        }
-
         private fun action(context: Context, action: String, request: Int): PendingIntent =
             PendingIntent.getBroadcast(
                 context, request,
@@ -183,7 +241,20 @@ class PlayerWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
 
-        private fun loadBitmap(context: Context, uri: Uri): Bitmap? = runCatching {
+        /** Downloaded cover file, else the art embedded in the audio file (works on Android 10+), else the old album-art uri. */
+        private fun loadArt(context: Context, s: WidgetState): Bitmap? {
+            val uri = s.artUri
+            if (uri != null && uri.scheme == "file") decode(context, uri)?.let { return it }
+            if (Build.VERSION.SDK_INT >= 29 && s.songId != null) {
+                runCatching {
+                    val song = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, s.songId)
+                    context.contentResolver.loadThumbnail(song, Size(320, 320), null)
+                }.getOrNull()?.let { return it }
+            }
+            return uri?.let { decode(context, it) }
+        }
+
+        private fun decode(context: Context, uri: Uri): Bitmap? = runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
@@ -193,7 +264,7 @@ class PlayerWidget : AppWidgetProvider() {
             }
         }.getOrNull()
 
-        private fun rounded(src: Bitmap, radiusDp: Float): Bitmap {
+        private fun rounded(src: Bitmap): Bitmap {
             val size = minOf(src.width, src.height).coerceAtMost(160)
             val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val scale = size.toFloat() / minOf(src.width, src.height)
@@ -205,26 +276,55 @@ class PlayerWidget : AppWidgetProvider() {
                     })
                 }
             }
-            val r = radiusDp / 54f * size
+            val r = size * 0.24f
             Canvas(out).drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), r, r, paint)
             return out
         }
 
-        /** Very soft, slightly darkened version of the art for the background (down- then up-scaling = blur). */
+        /** Very soft version of the art for the background (down- then up-scaling = blur). */
         private fun soften(src: Bitmap): Bitmap {
             val tiny = Bitmap.createScaledBitmap(src, 12, 12, true)
             val small = Bitmap.createScaledBitmap(tiny, 48, 48, true)
-            val big = Bitmap.createScaledBitmap(small, 120, 120, true)
-            val c = Canvas(big)
-            c.drawColor(0x33000000)
-            return big
+            return Bitmap.createScaledBitmap(small, 120, 120, true).copy(Bitmap.Config.ARGB_8888, true).also {
+                Canvas(it).drawColor(0x26000000)
+            }
+        }
+
+        private fun solid(color: Int): Bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+
+        private fun colorOf(bmp: Bitmap): Int {
+            val p = Palette.from(bmp).generate()
+            val sw = p.vibrantSwatch ?: p.dominantSwatch ?: return 0xFF2A2326.toInt()
+            val hsl = sw.hsl.copyOf()
+            if (hsl[1] < 0.12f) return 0xFF2B2A2A.toInt()
+            hsl[1] = hsl[1].coerceAtMost(0.7f)
+            hsl[2] = 0.36f
+            return ColorUtils.HSLToColor(hsl)
         }
     }
 }
 
-/** Shuffle / repeat / like buttons on the widget. */
+/**
+ * All widget buttons. If the player isn't running (Aurora was closed / another app played), it is started first,
+ * the last queue is restored, then the action runs.
+ */
 class WidgetActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        PlaybackService.instance?.onWidgetAction(intent.action ?: return)
+        val action = intent.action ?: return
+        PlaybackService.instance?.let { it.onWidgetAction(action); return }
+
+        val app = context.applicationContext
+        val pending = goAsync()
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        future.addListener({
+            val controller = runCatching { future.get() }.getOrNull()
+            PlaybackService.instance?.onWidgetAction(action)
+            // keep the connection a moment so playback can start and take over (foreground service), then let go
+            Handler(Looper.getMainLooper()).postDelayed({
+                controller?.release()
+                pending.finish()
+            }, 4_000)
+        }, MoreExecutors.directExecutor())
     }
 }

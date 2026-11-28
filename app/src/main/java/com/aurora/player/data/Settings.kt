@@ -40,6 +40,24 @@ object Settings {
     private val _eqEnabled = MutableStateFlow(false)
     val eqEnabled: StateFlow<Boolean> = _eqEnabled.asStateFlow()
 
+    // ---- home-screen widget look ----
+    enum class WidgetStyle(val label: String) { Blur("Blurred cover"), Color("Cover color"), Glass("Glass"), Dark("Dark") }
+
+    private val _widgetStyle = MutableStateFlow(WidgetStyle.Blur)
+    val widgetStyle: StateFlow<WidgetStyle> = _widgetStyle.asStateFlow()
+    private val _widgetOpacity = MutableStateFlow(100)
+    /** 0 = fully transparent background, 100 = solid. */
+    val widgetOpacity: StateFlow<Int> = _widgetOpacity.asStateFlow()
+    private val _widgetLyrics = MutableStateFlow(true)
+    val widgetLyrics: StateFlow<Boolean> = _widgetLyrics.asStateFlow()
+    private val _widgetCover = MutableStateFlow(true)
+    val widgetCover: StateFlow<Boolean> = _widgetCover.asStateFlow()
+
+    fun setWidgetStyle(v: WidgetStyle) { _widgetStyle.value = v; prefs.edit().putString("w_style", v.name).apply() }
+    fun setWidgetOpacity(v: Int) { _widgetOpacity.value = v; prefs.edit().putInt("w_opacity", v).apply() }
+    fun setWidgetLyrics(v: Boolean) { _widgetLyrics.value = v; prefs.edit().putBoolean("w_lyrics", v).apply() }
+    fun setWidgetCover(v: Boolean) { _widgetCover.value = v; prefs.edit().putBoolean("w_cover", v).apply() }
+
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.getSharedPreferences("aurora", Context.MODE_PRIVATE)
@@ -53,6 +71,10 @@ object Settings {
         _animatedArt.value = prefs.getBoolean("animated_art", true)
         _showTranslation.value = prefs.getBoolean("show_translation", true)
         _eqEnabled.value = prefs.getBoolean("eq_enabled", false)
+        _widgetStyle.value = runCatching { WidgetStyle.valueOf(prefs.getString("w_style", "Blur")!!) }.getOrDefault(WidgetStyle.Blur)
+        _widgetOpacity.value = prefs.getInt("w_opacity", 100)
+        _widgetLyrics.value = prefs.getBoolean("w_lyrics", true)
+        _widgetCover.value = prefs.getBoolean("w_cover", true)
     }
 
     val raw: SharedPreferences get() = prefs

@@ -326,7 +326,9 @@ fun AuroraApp(vm: MainViewModel) {
                     onExport = vm::exportBackup,
                     onImport = vm::importBackup,
                     onDuplicates = { page = Page.Duplicates },
+                    onWidget = { page = Page.Widget },
                 )
+                Page.Widget -> com.aurora.player.widget.WidgetSettingsPage(onBack = { page = Page.Settings })
                 Page.Duplicates -> com.aurora.player.ui.screens.DuplicatesScreen(
                     load = { vm.duplicateReport() },
                     onBack = { page = Page.None },
@@ -344,7 +346,7 @@ fun AuroraApp(vm: MainViewModel) {
     }
 }
 
-enum class Page { None, Settings, Equalizer, Stats, Duplicates }
+enum class Page { None, Settings, Equalizer, Stats, Duplicates, Widget }
 
 @Composable
 private fun PermissionScreen(denied: Boolean, onRequest: () -> Unit) {

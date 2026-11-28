@@ -1,4 +1,5 @@
+<!-- Transparent rounded shape: gives the widget its rounded outline; the visible fill is drawn by bg_art. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
     <corners android:radius="30dp" />
-    <solid android:color="#FF1A1416" />
+    <solid android:color="#00000000" />
 </shape>

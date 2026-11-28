@@ -8,9 +8,9 @@
 
     <ImageView android:id="@+id/bg_art" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="centerCrop" />
-    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+    <ImageView android:id="@+id/scrim" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="fitXY" android:src="@drawable/widget_scrim" />
-    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+    <ImageView android:id="@+id/stroke" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="fitXY" android:src="@drawable/widget_stroke" />
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
@@ -35,7 +35,7 @@
                 android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_w_heart_outline" />
         </LinearLayout>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        <LinearLayout android:id="@+id/lyric_box" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
             android:gravity="center_vertical" android:orientation="vertical" android:paddingEnd="4dp">
             <TextView android:id="@+id/lyric" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:ellipsize="end" android:fontFamily="sans-serif-black" android:maxLines="2"

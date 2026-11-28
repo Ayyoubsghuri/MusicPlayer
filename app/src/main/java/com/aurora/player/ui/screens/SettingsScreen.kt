@@ -45,6 +45,7 @@ fun SettingsScreen(
     onExport: (android.net.Uri) -> Unit,
     onImport: (android.net.Uri) -> Unit,
     onDuplicates: () -> Unit = {},
+    onWidget: () -> Unit = {},
 ) {
     val crossfade by Settings.crossfadeMs.collectAsState()
     val leveling by Settings.leveling.collectAsState()
@@ -122,7 +123,7 @@ fun SettingsScreen(
         }
 
         Section("Works with") {
-            SettingRow("Home-screen widget", "Long-press your home screen → Widgets → Aurora", Icons.Rounded.Widgets)
+            SettingRow("Home-screen widget", "Style, transparency, cover & lyrics. Add it: long-press home screen → Widgets → Aurora", Icons.Rounded.Widgets, onClick = onWidget)
             Divider()
             SettingRow("Android Auto & watches", "Browse and control from your car or Wear OS watch", Icons.Rounded.DirectionsCar)
         }
