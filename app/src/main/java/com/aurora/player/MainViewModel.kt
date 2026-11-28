@@ -25,6 +25,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val player = PlayerConnection(app, viewModelScope)
     private val lyricsRepo = LyricsRepository(app)
 
+    private val prefs = app.getSharedPreferences("aurora", android.content.Context.MODE_PRIVATE)
+    private val _expandedCard = MutableStateFlow(prefs.getBoolean("expanded_card", false))
+    /** Player style: false = floating card over the wavy blurred backdrop, true = card fills the screen. */
+    val expandedCard: StateFlow<Boolean> = _expandedCard.asStateFlow()
+
+    fun setExpandedCard(value: Boolean) {
+        _expandedCard.value = value
+        prefs.edit().putBoolean("expanded_card", value).apply()
+    }
+
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
     val songs: StateFlow<List<Song>> = _songs.asStateFlow()
 
@@ -57,15 +67,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lyricsJob?.cancel()
         _lyrics.value = LyricsResult.Loading
         lyricsJob = viewModelScope.launch {
-            _lyrics.value = if (retry) lyricsRepo.retry(song) else lyricsRepo.load(song)
+            _lyrics.value = safely { if (retry) lyricsRepo.retry(song) else lyricsRepo.load(song) }
         }
+    }
+
+    private suspend fun safely(block: suspend () -> LyricsResult): LyricsResult = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        LyricsResult.NotFound
     }
 
     fun retryLyrics() = loadLyrics(retry = true)
 
     fun importLyrics(uri: Uri) {
         val song = currentSong.value ?: return
-        viewModelScope.launch { _lyrics.value = lyricsRepo.import(song, uri) }
+        viewModelScope.launch {
+            _lyrics.value = safely { lyricsRepo.import(song, uri) }
+        }
     }
 
     fun play(list: List<Song>, index: Int) = player.play(list, index)

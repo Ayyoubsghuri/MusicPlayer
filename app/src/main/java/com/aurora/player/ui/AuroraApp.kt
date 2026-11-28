@@ -87,6 +87,7 @@ fun AuroraApp(vm: MainViewModel) {
     val current by vm.currentSong.collectAsStateWithLifecycle()
     val state by vm.player.state.collectAsStateWithLifecycle()
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
+    val expandedCard by vm.expandedCard.collectAsStateWithLifecycle()
     val colors = animatedArtColors(current)
     val queue = remember(state.queue, songs) {
         val byId = songs.associateBy { it.id }
@@ -113,7 +114,8 @@ fun AuroraApp(vm: MainViewModel) {
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val e = expansion.value
+        // Springs can overshoot slightly past 0/1; clamp so shapes/alphas never get negative values.
+        val e = expansion.value.coerceIn(0f, 1f)
         val density = LocalDensity.current
 
         fun dragBy(dy: Float) = scope.launch { expansion.snapTo((expansion.value - dy / heightPx).coerceIn(0f, 1f)) }
@@ -195,9 +197,11 @@ fun AuroraApp(vm: MainViewModel) {
                 hideArt = e < 0.999f && miniArt != Rect.Zero,
                 onArtBounds = { r ->
                     // store where the artwork sits when the sheet is fully open
-                    fullArt = r.translate(0f, -(1f - expansion.value) * heightPx)
+                    fullArt = r.translate(0f, -(1f - expansion.value.coerceIn(0f, 1f)) * heightPx)
                 },
                 dragHandle = if (wholeScreenDrag) Modifier else sheetDrag,
+                expanded = expandedCard,
+                onToggleExpanded = { vm.setExpandedCard(!expandedCard) },
                 actions = NowPlayingActions(
                     onCollapse = { close() },
                     onToggle = vm.player::togglePlay,
@@ -231,7 +235,7 @@ fun AuroraApp(vm: MainViewModel) {
                         .offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
                         .size(r.width.toDp(), r.height.toDp())
                         .graphicsLayer { shadowElevation = 24f * e },
-                    RoundedCornerShape(lerp(14.dp, if (landscape) 0.dp else 22.dp, e)),
+                    RoundedCornerShape(lerp(14.dp, 14.dp, e)),
                     crossfade = false,
                 )
             }

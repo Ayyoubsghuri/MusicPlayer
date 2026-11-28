@@ -7,7 +7,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.aurora.player.ui.AuroraApp
+import com.aurora.player.ui.CrashReport
 import com.aurora.player.ui.theme.AuroraTheme
 
 class MainActivity : ComponentActivity() {
@@ -21,8 +26,18 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        val crash = AuroraApplication.crashFile(this).takeIf { it.exists() }?.readText()
         setContent {
-            AuroraTheme { AuroraApp(viewModel) }
+            AuroraTheme {
+                AuroraApp(viewModel)
+                var report by remember { mutableStateOf(crash) }
+                report?.let { text ->
+                    CrashReport(text) {
+                        AuroraApplication.crashFile(this).delete()
+                        report = null
+                    }
+                }
+            }
         }
     }
 }

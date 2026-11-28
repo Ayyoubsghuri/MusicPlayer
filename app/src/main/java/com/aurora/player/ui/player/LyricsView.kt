@@ -180,7 +180,7 @@ fun LyricsView(
             val total = targetTop(lines.size, active)
             val maxDown = focusScroll + viewportHeight * anchor
             val maxUp = -(total - focusScroll - viewportHeight * 0.35f).coerceAtLeast(0f)
-            userOffset.snapTo((userOffset.value + delta).coerceIn(maxUp, maxDown))
+            userOffset.snapTo((userOffset.value + delta).coerceIn(minOf(maxUp, maxDown), maxOf(maxUp, maxDown)))
         }
     }
 
@@ -200,10 +200,9 @@ fun LyricsView(
                     scope.launch {
                         val focusScroll = scrolls.getOrNull(active.coerceAtLeast(0))?.value ?: 0f
                         val total = targetTop(lines.size, active)
-                        userOffset.updateBounds(
-                            lowerBound = -(total - focusScroll - viewportHeight * 0.35f).coerceAtLeast(0f),
-                            upperBound = focusScroll + viewportHeight * anchor,
-                        )
+                        val lower = -(total - focusScroll - viewportHeight * 0.35f).coerceAtLeast(0f)
+                        val upper = (focusScroll + viewportHeight * anchor).coerceAtLeast(lower)
+                        userOffset.updateBounds(lowerBound = lower, upperBound = upper)
                         userOffset.animateDecay(velocity, exponentialDecay(frictionMultiplier = 1.6f))
                         userOffset.updateBounds(null, null)
                     }

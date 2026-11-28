@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurora.player.data.formatTime
 import com.aurora.player.ui.theme.Inter
+import kotlin.math.roundToInt
 
 /** Song progress: thin bar that thickens while dragging; elapsed and remaining time underneath. */
 @Composable
@@ -81,6 +82,10 @@ fun Scrubber(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
     showTimes: Boolean = true,
+    played: Color = Color.White.copy(alpha = 0.88f),
+    track: Color = Color.White.copy(alpha = 0.22f),
+    textColor: Color = Color.White,
+    timesInline: Boolean = false,
 ) {
     var pos by remember { mutableLongStateOf(position()) }
     LaunchedEffect(Unit) { while (true) withFrameMillis { pos = position() } }
@@ -91,13 +96,15 @@ fun Scrubber(
     val fraction = if (dragging) dragFraction
     else if (durationMs > 0) (pos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val trackH by animateDpAsState(if (dragging) 10.dp else 5.dp, spring(0.6f, 500f), label = "trackH")
-    val textAlpha by animateFloatAsState(if (dragging) 0.95f else 0.5f, tween(200), label = "timeA")
+    val textAlpha by animateFloatAsState(if (dragging) 1f else if (timesInline) 0.9f else 0.5f, tween(200), label = "timeA")
     val shownPos = if (dragging) (dragFraction * durationMs).toLong() else pos
 
-    Column(modifier) {
+    val elapsed = formatTime(shownPos)
+    val remaining = "-" + formatTime(durationMs - shownPos)
+    val bar: @Composable (Modifier) -> Unit = { barModifier ->
         BoxWithConstraints(
             Modifier
-                .fillMaxWidth()
+                .then(barModifier)
                 .height(28.dp)
                 .pointerInput(durationMs) {
                     detectHorizontalDragGestures(
@@ -131,49 +138,59 @@ fun Scrubber(
                     .fillMaxWidth()
                     .height(trackH)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.22f))
+                    .background(track)
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth(fraction)
                         .height(trackH)
-                        .background(Color.White.copy(alpha = if (dragging) 1f else 0.88f))
+                        .background(played)
                 )
             }
         }
+    }
+    if (timesInline) {
+        // Reference layout: 0:48 ━━━━━━━━━━ -3:28
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Text(elapsed, style = timeStyle, color = textColor.copy(alpha = textAlpha), modifier = Modifier.width(44.dp))
+            bar(Modifier.weight(1f).padding(horizontal = 6.dp))
+            Text(remaining, style = timeStyle, color = textColor.copy(alpha = textAlpha), modifier = Modifier.width(48.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        }
+    } else Column(modifier) {
+        bar(Modifier.fillMaxWidth())
         if (showTimes) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(shownPos), style = timeStyle, color = Color.White.copy(alpha = textAlpha))
-                Text("-" + formatTime(durationMs - shownPos), style = timeStyle, color = Color.White.copy(alpha = textAlpha))
+                Text(elapsed, style = timeStyle, color = textColor.copy(alpha = textAlpha))
+                Text(remaining, style = timeStyle, color = textColor.copy(alpha = textAlpha))
             }
         }
     }
 }
 
-private val timeStyle = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+private val timeStyle = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 15.sp)
 
-/** Generic horizontal slider with a white knob, used for volume. */
+/** Volume bar from the reference: no knob, tinted fill, swells while you drag. */
 @Composable
-fun KnobSlider(
+fun BarSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    knobSize: Dp = 26.dp,
+    played: Color = Color.White,
+    track: Color = Color.White.copy(alpha = 0.22f),
 ) {
     var pressed by remember { mutableStateOf(false) }
-    val knobScale by animateFloatAsState(if (pressed) 1.18f else 1f, spring(0.5f, 600f), label = "knob")
-    val density = LocalDensity.current
-    BoxWithConstraints(
+    val h by animateDpAsState(if (pressed) 12.dp else 7.dp, spring(1f, 500f), label = "barH")
+    Box(
         modifier
             .height(36.dp)
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { pressed = true; onValueChange((it.x / size.width).coerceIn(0f, 1f)) },
+                    onDragStart = { pressed = true; onValueChange((it.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)) },
                     onDragEnd = { pressed = false },
                     onDragCancel = { pressed = false },
                 ) { change, _ ->
                     change.consume()
-                    onValueChange((change.position.x / size.width).coerceIn(0f, 1f))
+                    onValueChange((change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
                 }
             }
             .pointerInput(Unit) {
@@ -181,61 +198,55 @@ fun KnobSlider(
                     pressed = true
                     tryAwaitRelease()
                     pressed = false
-                }) { onValueChange((it.x / size.width).coerceIn(0f, 1f)) }
+                }) { onValueChange((it.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)) }
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        val widthPx = with(density) { maxWidth.toPx() }
-        val knobPx = with(density) { knobSize.toPx() }
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(5.dp)
+                .height(h)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.22f))
+                .background(track)
         ) {
-            Box(Modifier.fillMaxWidth(value).height(5.dp).background(Color.White))
+            Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(h).background(played))
         }
-        val x = (value * widthPx - knobPx / 2).coerceIn(0f, widthPx - knobPx)
-        Box(
-            Modifier
-                .offset { androidx.compose.ui.unit.IntOffset(x.toInt(), 0) }
-                .size(knobSize)
-                .graphicsLayer { scaleX = knobScale; scaleY = knobScale; shadowElevation = 8f; shape = CircleShape; clip = true }
-                .background(Color.White, CircleShape)
-        )
     }
 }
 
 @Composable
-fun VolumeRow(modifier: Modifier = Modifier) {
+fun VolumeRow(
+    modifier: Modifier = Modifier,
+    played: Color = Color.White,
+    track: Color = Color.White.copy(alpha = 0.22f),
+    iconTint: Color = Color.White.copy(alpha = 0.55f),
+) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val max = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var volume by remember { mutableFloatStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()) }
-    var localChange by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                if (!localChange) volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+                volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
             }
         }
         context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
         onDispose { context.contentResolver.unregisterContentObserver(observer) }
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(20.dp))
-        KnobSlider(
+        Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = iconTint, modifier = Modifier.size(22.dp))
+        BarSlider(
             value = volume,
             onValueChange = { v ->
-                localChange = true
                 volume = v
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * max).toInt(), 0)
-                localChange = false
+                runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, (v * max).roundToInt(), 0) }
             },
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            played = played,
+            track = track,
         )
-        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = iconTint, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -278,11 +289,19 @@ fun TransportRow(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
     big: Dp = 76.dp,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(modifier, horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        PressIcon(Icons.Rounded.FastRewind, onPrev, size = big * 0.8f, iconSize = big * 0.5f, tint = Color.White.copy(alpha = 0.92f), contentDescription = "Previous")
-        PlayPauseButton(isPlaying, onToggle, size = big)
-        PressIcon(Icons.Rounded.FastForward, onNext, size = big * 0.8f, iconSize = big * 0.5f, tint = Color.White.copy(alpha = 0.92f), contentDescription = "Next")
+    Box(modifier) {
+        Row(
+            Modifier.align(Alignment.Center),
+            horizontalArrangement = Arrangement.spacedBy(big * 0.32f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PressIcon(Icons.Rounded.FastRewind, onPrev, size = big * 0.8f, iconSize = big * 0.56f, tint = Color.White, contentDescription = "Previous")
+            PlayPauseButton(isPlaying, onToggle, size = big)
+            PressIcon(Icons.Rounded.FastForward, onNext, size = big * 0.8f, iconSize = big * 0.56f, tint = Color.White, contentDescription = "Next")
+        }
+        if (trailing != null) Box(Modifier.align(Alignment.CenterEnd)) { trailing() }
     }
 }
 
@@ -335,5 +354,3 @@ fun ExplicitBadge() {
     }
 }
 
-@Suppress("unused")
-private val keepWidth = Modifier.width(0.dp)

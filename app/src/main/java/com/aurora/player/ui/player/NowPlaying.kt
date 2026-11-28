@@ -45,7 +45,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -55,6 +57,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import com.aurora.player.ui.withLightness
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,12 +130,18 @@ val LyricsStylePortrait = TextStyle(
 )
 val LyricsStyleLandscape = LyricsStylePortrait.copy(fontSize = 25.sp, lineHeight = 31.sp)
 
-/** Blurred, slowly drifting artwork + colour blobs — the "animated artwork blends into the player" look. */
+/** Blurred artwork that slowly flows like liquid (wave shader on Android 13+), with soft colour blobs on top. */
 @Composable
 fun AnimatedBackdrop(song: Song?, colors: ArtColors, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "backdrop")
-    val spin by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(90_000, easing = LinearEasing)), label = "spin")
     val drift by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Reverse), label = "drift")
+    val spin by transition.animateFloat(0f, 360f, infiniteRepeatable(tween(90_000, easing = LinearEasing)), label = "spin")
+    val time = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { time.floatValue = (it - start) / 1_000_000_000f }
+    }
+    val wave = remember { if (Build.VERSION.SDK_INT >= 33) WaveEffect() else null }
     val context = LocalContext.current
     Box(modifier.background(colors.deep)) {
         if (song != null && Build.VERSION.SDK_INT >= 31) {
@@ -137,11 +154,16 @@ fun AnimatedBackdrop(song: Song?, colors: ArtColors, modifier: Modifier = Modifi
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = 1.9f; scaleY = 1.9f
-                        rotationZ = spin
-                        alpha = 0.85f
-                    }
-                    .blur(90.dp),
+                        scaleX = 1.45f; scaleY = 1.45f
+                        alpha = 0.9f
+                        if (wave != null && Build.VERSION.SDK_INT >= 33) {
+                            renderEffect = wave.effect(time.floatValue, size.width, size.height, 70.dp.toPx())
+                        } else {
+                            rotationZ = spin
+                            scaleX = 1.9f; scaleY = 1.9f
+                            renderEffect = androidx.compose.ui.graphics.BlurEffect(80.dp.toPx(), 80.dp.toPx())
+                        }
+                    },
             )
         }
         Canvas(Modifier.fillMaxSize()) {
@@ -150,10 +172,38 @@ fun AnimatedBackdrop(song: Song?, colors: ArtColors, modifier: Modifier = Modifi
             val r = maxOf(w, h) * 0.75f
             val c1 = Offset(w * (0.15f + 0.5f * drift), h * (0.18f + 0.12f * drift))
             val c2 = Offset(w * (0.95f - 0.6f * drift), h * (0.62f + 0.18f * (1 - drift)))
-            drawCircle(Brush.radialGradient(listOf(colors.vibrant.copy(alpha = 0.55f), Color.Transparent), c1, r), r, c1)
-            drawCircle(Brush.radialGradient(listOf(colors.second.copy(alpha = 0.55f), Color.Transparent), c2, r), r, c2)
-            drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.32f), Color.Black.copy(alpha = 0.62f))))
+            drawCircle(Brush.radialGradient(listOf(colors.vibrant.copy(alpha = 0.40f), Color.Transparent), c1, r), r, c1)
+            drawCircle(Brush.radialGradient(listOf(colors.second.copy(alpha = 0.40f), Color.Transparent), c2, r), r, c2)
+            drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.45f))))
         }
+    }
+}
+
+@androidx.annotation.RequiresApi(33)
+private class WaveEffect {
+    private val shader = android.graphics.RuntimeShader(
+        """
+        uniform shader content;
+        uniform float2 size;
+        uniform float time;
+        half4 main(float2 p) {
+            float2 uv = p / size;
+            float t = time;
+            float2 d;
+            d.x = sin(uv.y * 4.0 + t * 0.50) * 0.050 + sin(uv.y * 9.0 - t * 0.80 + uv.x * 3.0) * 0.020;
+            d.y = cos(uv.x * 3.5 + t * 0.42) * 0.050 + sin(uv.x * 8.0 + t * 0.70 - uv.y * 2.5) * 0.020;
+            return content.eval((uv + d) * size);
+        }
+        """.trimIndent()
+    )
+
+    fun effect(time: Float, w: Float, h: Float, blur: Float): androidx.compose.ui.graphics.RenderEffect {
+        shader.setFloatUniform("size", w.coerceAtLeast(1f), h.coerceAtLeast(1f))
+        shader.setFloatUniform("time", time)
+        val warp = android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content")
+        val soften = android.graphics.RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.MIRROR)
+        // warp first, then blur, so the motion reads as flowing colour
+        return android.graphics.RenderEffect.createChainEffect(soften, warp).asComposeRenderEffect()
     }
 }
 
@@ -172,17 +222,20 @@ fun NowPlayingScreen(
     onArtBounds: (Rect) -> Unit,
     dragHandle: Modifier,
     modifier: Modifier = Modifier,
+    expanded: Boolean = false,
+    onToggleExpanded: () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         AnimatedBackdrop(song, colors, Modifier.fillMaxSize())
         if (landscape) LandscapePlayer(song, colors, state, position, lyrics, actions, hideArt, onArtBounds, dragHandle)
-        else PortraitPlayer(song, state, queue, position, lyrics, mode, actions, hideArt, onArtBounds, dragHandle)
+        else PortraitPlayer(song, colors, state, queue, position, lyrics, mode, actions, hideArt, onArtBounds, dragHandle, expanded, onToggleExpanded)
     }
 }
 
 @Composable
 private fun PortraitPlayer(
     song: Song?,
+    colors: ArtColors,
     state: PlayerUiState,
     queue: List<Song>,
     position: () -> Long,
@@ -192,112 +245,163 @@ private fun PortraitPlayer(
     hideArt: Boolean,
     onArtBounds: (Rect) -> Unit,
     dragHandle: Modifier,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
 ) {
     val compact = remember { Animatable(if (mode == PlayerMode.Art) 0f else 1f) }
     LaunchedEffect(mode) {
         compact.animateTo(if (mode == PlayerMode.Art) 0f else 1f, spring(dampingRatio = 0.86f, stiffness = 260f))
     }
+    val t = compact.value.coerceIn(0f, 1f)
+    val fullAnim by animateFloatAsState(if (expanded) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 220f), label = "full")
+    val f = fullAnim.coerceIn(0f, 1f)
     val artScale by animateFloatAsState(
         if (state.isPlaying || mode != PlayerMode.Art) 1f else 0.86f,
         spring(dampingRatio = 0.62f, stiffness = 260f), label = "artScale",
     )
+    // Tints taken from the artwork, like the reference card (peach text / orange tracks).
+    val pale = colors.vibrant.withLightness(0.80f)
+    val track = colors.vibrant.withLightness(0.46f)
+    val iconTint = colors.vibrant.withLightness(0.56f)
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // Grab area: handle + header — dragging here pulls the player down.
-        Column(dragHandle.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(38.dp, 5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape))
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                PressIcon(Icons.Rounded.KeyboardArrowDown, actions.onCollapse, iconSize = 30.dp, contentDescription = "Close")
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("PLAYING FROM", style = TextStyle(fontFamily = Mono, fontSize = 10.sp, letterSpacing = 0.16.em), color = Color.White.copy(alpha = 0.55f))
-                    Text(song?.album ?: "", style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.size(44.dp))
+    val density = LocalDensity.current
+    var rootBounds by remember { mutableStateOf(Rect.Zero) }
+    var cardBounds by remember { mutableStateOf(Rect.Zero) }
+
+    Box(Modifier.fillMaxSize().onGloballyPositioned { rootBounds = it.boundsInRoot() }) {
+        // Card surface: floats over the wavy backdrop, or grows to fill the whole screen.
+        if (cardBounds != Rect.Zero && rootBounds != Rect.Zero) {
+            val local = cardBounds.translate(-rootBounds.left, -rootBounds.top)
+            val r = androidx.compose.ui.geometry.lerp(local, Rect(0f, 0f, rootBounds.width, rootBounds.height), f)
+            val corner = lerp(38.dp, 0.dp, f)
+            with(density) {
+                Box(
+                    Modifier
+                        .offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
+                        .size(r.width.coerceAtLeast(0f).toDp(), r.height.coerceAtLeast(0f).toDp())
+                        .clip(RoundedCornerShape(corner))
+                        .background(
+                            Brush.verticalGradient(
+                                0f to colors.deep.copy(alpha = 0.50f + 0.40f * f),
+                                0.45f to colors.vibrant.withLightness(0.17f).copy(alpha = 0.80f + 0.15f * f),
+                                1f to colors.vibrant.withLightness(0.30f).copy(alpha = 0.94f),
+                            )
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.10f * (1 - f)), RoundedCornerShape(corner))
+                )
             }
         }
 
-        // The card (reference: dark rounded "Starboy" player)
-        Box(
+        Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(38.dp))
-                .background(Color(0xFF0E0E0E).copy(alpha = 0.72f))
-                .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(38.dp))
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            PlayerCardLayout(
-                t = compact.value,
-                art = {
-                    Artwork(
-                        song,
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = artScale; scaleY = artScale
-                                alpha = if (hideArt) 0f else 1f
-                                shadowElevation = 30f * (1 - compact.value)
-                                shape = RoundedCornerShape(lerp(22.dp, 10.dp, compact.value))
-                                clip = true
-                            }
-                            .onGloballyPositioned { onArtBounds(it.boundsInRoot()) },
-                        shape = RoundedCornerShape(lerp(22.dp, 10.dp, compact.value)),
+            // Grab area: handle + header — dragging here pulls the player down.
+            Column(dragHandle.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(38.dp, 5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape))
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PressIcon(Icons.Rounded.KeyboardArrowDown, actions.onCollapse, iconSize = 30.dp, contentDescription = "Close")
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("PLAYING FROM", style = TextStyle(fontFamily = Mono, fontSize = 10.sp, letterSpacing = 0.16.em), color = Color.White.copy(alpha = 0.55f))
+                        Text(song?.album ?: "", style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 14.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    PressIcon(
+                        if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                        onToggleExpanded, iconSize = 22.dp,
+                        contentDescription = if (expanded) "Float card" else "Expand card",
                     )
-                },
-                title = {
-                    TitleBlock(song, compact.value, mode, actions)
-                },
-                panel = {
-                    AnimatedContent(
-                        targetState = mode,
-                        transitionSpec = {
-                            (fadeIn(tween(350, 120)) + slideInVertically(tween(450)) { it / 10 })
-                                .togetherWith(fadeOut(tween(160)))
-                        },
-                        label = "panel",
-                    ) { m ->
-                        when (m) {
-                            PlayerMode.Queue -> QueuePanel(queue, state, actions)
-                            else -> LyricsPanel(lyrics, position, actions, LyricsStylePortrait, Modifier.fillMaxSize(), PaddingValues(start = 6.dp, end = 10.dp, top = 24.dp, bottom = 80.dp))
-                        }
-                    }
-                },
-                controls = {
-                    Column(Modifier.fillMaxWidth()) {
-                        Scrubber(position, state.durationMs, actions.onSeek, Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(6.dp))
-                        TransportRow(state.isPlaying, actions.onPrev, actions.onToggle, actions.onNext, Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(4.dp))
-                        VolumeRow(Modifier.fillMaxWidth())
-                    }
-                },
-            )
-        }
+                }
+            }
 
-        // Bottom actions
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ToggleIcon(Icons.Rounded.Shuffle, state.shuffle, actions.onShuffle, "Shuffle")
-            ToggleIcon(Icons.Rounded.FormatQuote, mode == PlayerMode.Lyrics, {
-                actions.onMode(if (mode == PlayerMode.Lyrics) PlayerMode.Art else PlayerMode.Lyrics)
-            }, "Lyrics")
-            ToggleIcon(Icons.AutoMirrored.Rounded.QueueMusic, mode == PlayerMode.Queue, {
-                actions.onMode(if (mode == PlayerMode.Queue) PlayerMode.Art else PlayerMode.Queue)
-            }, "Queue")
-            ToggleIcon(
-                if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                state.repeatMode != Player.REPEAT_MODE_OFF, actions.onRepeat, "Repeat",
-            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = lerp(16.dp, 0.dp, f), vertical = lerp(8.dp, 0.dp, f))
+                    .onGloballyPositioned { cardBounds = it.boundsInRoot() }
+            ) {
+                PlayerCardLayout(
+                    t = t,
+                    art = {
+                        Artwork(
+                            song,
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = artScale; scaleY = artScale
+                                    alpha = if (hideArt) 0f else 1f
+                                    shadowElevation = 30f * (1 - t)
+                                    shape = RoundedCornerShape(lerp(14.dp, 10.dp, t))
+                                    clip = true
+                                }
+                                .onGloballyPositioned { onArtBounds(it.boundsInRoot()) },
+                            shape = RoundedCornerShape(lerp(14.dp, 10.dp, t)),
+                        )
+                    },
+                    title = { TitleBlock(song, t, pale) },
+                    panel = {
+                        AnimatedContent(
+                            targetState = mode,
+                            transitionSpec = {
+                                (fadeIn(tween(350, 120)) + slideInVertically(tween(450)) { it / 10 })
+                                    .togetherWith(fadeOut(tween(160)))
+                            },
+                            label = "panel",
+                        ) { m ->
+                            when (m) {
+                                PlayerMode.Queue -> QueuePanel(queue, state, actions)
+                                else -> LyricsPanel(lyrics, position, actions, LyricsStylePortrait, Modifier.fillMaxSize(), PaddingValues(start = 6.dp, end = 10.dp, top = 24.dp, bottom = 80.dp))
+                            }
+                        }
+                    },
+                    controls = {
+                        Column(Modifier.fillMaxWidth()) {
+                            Scrubber(
+                                position, state.durationMs, actions.onSeek, Modifier.fillMaxWidth(),
+                                played = pale, track = track, textColor = pale, timesInline = true,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            TransportRow(
+                                state.isPlaying, actions.onPrev, actions.onToggle, actions.onNext, Modifier.fillMaxWidth(),
+                                big = 68.dp,
+                                trailing = {
+                                    PressIcon(
+                                        Icons.Rounded.FormatQuote,
+                                        { actions.onMode(if (mode == PlayerMode.Lyrics) PlayerMode.Art else PlayerMode.Lyrics) },
+                                        size = 48.dp, iconSize = 30.dp, tint = if (mode == PlayerMode.Lyrics) Color.White else iconTint,
+                                        contentDescription = "Lyrics",
+                                    )
+                                },
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            VolumeRow(Modifier.fillMaxWidth(), played = pale, track = track, iconTint = iconTint)
+                        }
+                    },
+                )
+            }
+
+            // Bottom actions
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToggleIcon(Icons.Rounded.Shuffle, state.shuffle, actions.onShuffle, "Shuffle")
+                ToggleIcon(Icons.Rounded.FormatQuote, mode == PlayerMode.Lyrics, {
+                    actions.onMode(if (mode == PlayerMode.Lyrics) PlayerMode.Art else PlayerMode.Lyrics)
+                }, "Lyrics")
+                ToggleIcon(Icons.AutoMirrored.Rounded.QueueMusic, mode == PlayerMode.Queue, {
+                    actions.onMode(if (mode == PlayerMode.Queue) PlayerMode.Art else PlayerMode.Queue)
+                }, "Queue")
+                ToggleIcon(
+                    if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    state.repeatMode != Player.REPEAT_MODE_OFF, actions.onRepeat, "Repeat",
+                )
+            }
         }
     }
 }
@@ -319,31 +423,23 @@ private fun ToggleIcon(icon: ImageVector, on: Boolean, onClick: () -> Unit, desc
 private fun lerpColor(a: Color, b: Color, t: Float) = androidx.compose.ui.graphics.lerp(a, b, t)
 
 @Composable
-private fun TitleBlock(song: Song?, t: Float, mode: PlayerMode, actions: NowPlayingActions) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                "This phone",
-                style = TextStyle(fontFamily = Inter, fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                color = Color.White.copy(alpha = 0.45f * (1 - t)),
-                modifier = Modifier.height(lerp(18.dp, 0.dp, t)),
-            )
-            Text(
-                song?.title ?: "Not playing",
-                style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Bold, fontSize = (22 - 5 * t).sp, letterSpacing = (-0.015).em),
-                color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                song?.let { "${it.artist} — ${it.album}" } ?: "",
-                style = TextStyle(fontFamily = Inter, fontSize = (19 - 5 * t).sp),
-                color = Color.White.copy(alpha = 0.82f - 0.2f * t), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        PressIcon(
-            Icons.Rounded.FormatQuote,
-            { actions.onMode(if (mode == PlayerMode.Lyrics) PlayerMode.Art else PlayerMode.Lyrics) },
-            size = 40.dp, iconSize = 24.dp, contentDescription = "Lyrics",
-            tint = Color.White.copy(alpha = 0.9f),
+private fun TitleBlock(song: Song?, t: Float, pale: Color) {
+    Column {
+        Text(
+            "This phone",
+            style = TextStyle(fontFamily = Inter, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+            color = pale.copy(alpha = 0.6f * (1 - t)),
+            modifier = Modifier.height(lerp(20.dp, 0.dp, t)),
+        )
+        Text(
+            song?.title ?: "Not playing",
+            style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = (22 - 5 * t).sp, letterSpacing = (-0.01).em),
+            color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            song?.artist ?: "",
+            style = TextStyle(fontFamily = Inter, fontSize = (21 - 6 * t).sp),
+            color = pale, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
