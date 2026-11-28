@@ -1,6 +1,9 @@
-## Aurora 1.7
+## Aurora 1.7.1
 
-Download **Aurora-1.7.apk** below and open it on your phone to install (allow "install unknown apps" if asked). Installs over earlier versions.
+Download **Aurora-1.7.1.apk** below and open it on your phone to install (allow "install unknown apps" if asked). Installs over earlier versions.
+
+### Fixed in 1.7.1
+- The line being sung no longer shows white fragments of the lines above and below.
 
 ### New in 1.7
 - **Auto-translated lyrics.** On-device Google translator, any target language. The language pack downloads once, then it works offline.

@@ -417,8 +417,10 @@ private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style:
                     val glow = if (span >= 1000 && p > 0f && p < 1f) sin(PI * p).toFloat() else 0f
                     val width = (w.right - w.left).coerceAtLeast(1f)
                     val shadow = if (glow > 0.02f) Shadow(lit.copy(alpha = 0.6f * glow), Offset.Zero, 22f * glow) else null
-                    clipRect(w.left - 1f, w.top - liftPx * 2 - 24f, w.right + 1f, w.bottom + 24f) {
-                        translate(0f, -liftPx * eased) {
+                    // Lift the word, then clip to exactly its own line box (moved with it),
+                    // so no part of the lines above/below can show through.
+                    translate(0f, -liftPx * eased) {
+                        clipRect(w.left - 1f, w.top, w.right + 1f, w.bottom) {
                             when {
                                 p >= 1f -> drawText(r, color = lit, shadow = shadow)
                                 p <= 0f -> drawText(r, color = dim)
