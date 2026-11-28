@@ -20,9 +20,16 @@ data class Song(
     val mimeType: String,
     val path: String?,
     val dateAdded: Long,
+    /** Cover downloaded/chosen in the app (file uri), used instead of the embedded artwork. */
+    val customArt: String? = null,
 ) {
     val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-    val artworkUri: Uri get() = ContentUris.withAppendedId(ALBUM_ART, albumId)
+    val artworkUri: Uri get() = customArt?.let { Uri.parse(it) } ?: ContentUris.withAppendedId(ALBUM_ART, albumId)
+    val folder: String get() = path?.substringBeforeLast('/', "")?.ifEmpty { null } ?: "Unknown folder"
+
+    /** "A feat. B", "A, B", "A & B", "A x B" → [A, B] */
+    val artists: List<String>
+        get() = artist.split(ARTIST_SPLIT).map { it.trim() }.filter { it.isNotEmpty() }.distinct().ifEmpty { listOf(artist) }
 
     /** Short format label for the card chips, e.g. "FLAC", "MP3". */
     val format: String
@@ -37,6 +44,7 @@ data class Song(
 
     companion object {
         val ALBUM_ART: Uri = Uri.parse("content://media/external/audio/albumart")
+        private val ARTIST_SPLIT = Regex("\\s*(?:,|;|/| & | x | X |\\bfeat\\.?|\\bft\\.?|\\bfeaturing\\b)\\s*", RegexOption.IGNORE_CASE)
     }
 }
 
@@ -72,7 +80,8 @@ object MusicRepository {
             @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.DATE_ADDED,
         )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 20000"
+        val minMs = Settings.minDurationSec.value * 1000L
+        val selection = "${MediaStore.Audio.Media.DURATION} >= $minMs AND (${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 600000)"
         val songs = ArrayList<Song>()
         context.contentResolver.query(collection, projection, selection, null, null)?.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
@@ -104,7 +113,17 @@ object MusicRepository {
                 )
             }
         }
-        songs.sortedBy { it.title.lowercase() }
+        val hideVoice = Settings.hideVoiceNotes.value
+        songs
+            .filter { !hideVoice || !isVoiceNote(it.path) }
+            .map { Overrides.apply(it) }
+            .sortedBy { it.title.lowercase() }
+    }
+
+    private val voiceDirs = listOf("/whatsapp/", "/recordings/", "/call", "/voice recorder/", "/voicerecorder/", "/telegram audio/", "/sound recorder/", "/notifications/", "/ringtones/", "/alarms/")
+    private fun isVoiceNote(path: String?): Boolean {
+        val p = path?.lowercase() ?: return false
+        return voiceDirs.any { p.contains(it) } || p.contains("/ptt-") || p.endsWith(".opus") && p.contains("whatsapp")
     }
 
     fun albums(songs: List<Song>): List<SongGroup> =
@@ -120,7 +139,10 @@ object MusicRepository {
         }.sortedBy { it.title.lowercase() }
 
     fun artists(songs: List<Song>): List<SongGroup> =
-        songs.groupBy { it.artist }.map { (artist, list) ->
+        songs.flatMap { s -> s.artists.map { it to s } }
+            .groupBy({ it.first.lowercase() }, { it })
+            .map { (_, pairs) -> pairs.first().first to pairs.map { it.second }.distinctBy { it.id } }
+            .map { (artist, list) ->
             val albums = list.map { it.albumId }.distinct().size
             SongGroup(
                 key = "artist:$artist",
@@ -130,6 +152,54 @@ object MusicRepository {
                 songs = list.sortedWith(compareBy({ it.album.lowercase() }, { it.track })),
             )
         }.sortedBy { it.title.lowercase() }
+
+    fun folders(songs: List<Song>): List<SongGroup> =
+        songs.groupBy { it.folder }.map { (folder, list) ->
+            SongGroup(
+                key = "folder:$folder",
+                title = folder.substringAfterLast('/').ifEmpty { folder },
+                subtitle = folder.removePrefix("/storage/emulated/0"),
+                year = 0,
+                songs = list.sortedWith(compareBy({ it.album.lowercase() }, { it.track }, { it.title.lowercase() })),
+            )
+        }.sortedBy { it.title.lowercase() }
+
+    /** Same song stored twice: same normalised title + artist and length within 3 seconds. */
+    fun duplicates(songs: List<Song>): List<Song> {
+        fun norm(s: String) = s.lowercase().replace(Regex("\\(.*?\\)|\\[.*?]"), "").replace(Regex("[^\\p{L}\\p{N}]"), "")
+        return songs.groupBy { norm(it.title) + "|" + norm(it.artists.first()) }.values
+            .flatMap { group ->
+                if (group.size < 2) emptyList()
+                else group.filter { a -> group.any { b -> b.id != a.id && kotlin.math.abs(b.durationMs - a.durationMs) < 3000 } }
+            }
+    }
+
+    /** Auto-updating playlists built from listening history. */
+    fun smartLists(songs: List<Song>, stats: StatsSnapshot): List<SongGroup> {
+        val st = stats.songs
+        val lists = ArrayList<SongGroup>()
+        fun add(key: String, title: String, subtitle: String, list: List<Song>) {
+            if (list.isNotEmpty()) lists += SongGroup("smart:$key", title, subtitle, 0, list)
+        }
+        add("most", "Most played", "Your heavy rotation",
+            songs.filter { (st[it.id]?.plays ?: 0) > 0 }.sortedByDescending { st[it.id]?.plays ?: 0 }.take(50))
+        add("recent", "Recently added", "New in your library", songs.sortedByDescending { it.dateAdded }.take(50))
+        add("lastplayed", "Recently played", "Pick up where you were",
+            songs.filter { (st[it.id]?.lastPlayed ?: 0) > 0 }.sortedByDescending { st[it.id]?.lastPlayed ?: 0 }.take(50))
+        add("never", "Never played", "Songs waiting for you", songs.filter { (st[it.id]?.plays ?: 0) == 0 }.shuffled().take(100))
+        add("skipped", "Often skipped", "Maybe time to delete?",
+            songs.filter { (st[it.id]?.skips ?: 0) >= 3 && (st[it.id]?.skips ?: 0) > (st[it.id]?.plays ?: 0) }.sortedByDescending { st[it.id]?.skips ?: 0 })
+        add("long", "Long listens", "Mixes, podcasts & audiobooks — resume where you stopped",
+            songs.filter { it.durationMs >= LONG_TRACK_MS })
+        add("dupes", "Duplicates", "Same song stored more than once", duplicates(songs))
+        stats.playlists.forEach { (name, ids) ->
+            val byId = songs.associateBy { it.id }
+            add("user:$name", name, "Playlist", ids.mapNotNull { byId[it] })
+        }
+        return lists
+    }
+
+    const val LONG_TRACK_MS = 20 * 60_000L
 }
 
 fun formatTime(ms: Long): String {

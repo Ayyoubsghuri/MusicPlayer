@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -104,6 +105,8 @@ fun LyricsView(
     anchor: Float = 0.30f,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     fadeEdges: Boolean = true,
+    showTranslation: Boolean = true,
+    onLongPress: (LyricLine) -> Unit = {},
 ) {
     if (!lyrics.synced) {
         UnsyncedLyrics(lyrics, style, modifier, contentPadding)
@@ -219,6 +222,8 @@ fun LyricsView(
                         time = time,
                         style = style,
                         userScrolling = userScrolling,
+                        showTranslation = showTranslation,
+                        onLongPress = { onLongPress(line) },
                         onClick = {
                             onSeek(line.startMs)
                             resumeJob?.cancel()
@@ -250,6 +255,7 @@ fun LyricsView(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun LyricLineItem(
     line: LyricLine,
@@ -258,6 +264,8 @@ private fun LyricLineItem(
     time: LongState,
     style: TextStyle,
     userScrolling: Boolean,
+    showTranslation: Boolean,
+    onLongPress: () -> Unit,
     onClick: () -> Unit,
 ) {
     val isActive = index == active
@@ -294,7 +302,7 @@ private fun LyricLineItem(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .background(Color.White.copy(alpha = pressBg), RoundedCornerShape(16.dp))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .combinedClickable(interactionSource = interaction, indication = null, onLongClick = onLongPress, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp)
             .graphicsLayer {
                 this.alpha = alpha
@@ -304,7 +312,22 @@ private fun LyricLineItem(
             }
             .then(if (blur > 0.1.dp) Modifier.blur(blur, BlurredEdgeTreatment.Unbounded) else Modifier)
     ) {
-        SungText(line, isActive, time, style)
+        Column {
+            SungText(line, isActive, time, style)
+            if (showTranslation && line.translation != null) {
+                Text(
+                    line.translation,
+                    style = style.copy(
+                        fontSize = style.fontSize * 0.58f,
+                        lineHeight = style.lineHeight * 0.62f,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        textDirection = TextDirection.Content,
+                    ),
+                    color = Color.White.copy(alpha = if (isActive) 0.72f else 1f),
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
     }
 }
 

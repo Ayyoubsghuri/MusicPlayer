@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
@@ -39,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,7 +73,7 @@ import com.aurora.player.ui.theme.Palette
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-enum class LibraryTab(val label: String) { Songs("Songs"), Albums("Albums"), Artists("Artists") }
+enum class LibraryTab(val label: String) { Songs("Songs"), Albums("Albums"), Artists("Artists"), Folders("Folders"), ForYou("For you") }
 enum class SortMode(val label: String) { Title("A–Z"), Artist("Artist"), Recent("Recent") }
 
 @Composable
@@ -84,6 +86,7 @@ fun LibraryScreen(
     onRescan: () -> Unit,
     miniPlayer: @Composable () -> Unit,
     hasMini: Boolean,
+    onSettings: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Songs) }
     var sort by rememberSaveable { mutableStateOf(SortMode.Title) }
@@ -107,11 +110,15 @@ fun LibraryScreen(
             SortMode.Recent -> filtered.sortedByDescending { it.dateAdded }
         }
     }
-    val groups: List<SongGroup> = remember(sorted, tab) {
+    // Only the "For you" tab listens to (frequently updating) listening stats.
+    val stats = if (tab == LibraryTab.ForYou) com.aurora.player.data.Stats.state.collectAsState().value else null
+    val groups: List<SongGroup> = remember(sorted, tab, stats) {
         when (tab) {
             LibraryTab.Songs -> emptyList()
             LibraryTab.Albums -> MusicRepository.albums(sorted)
             LibraryTab.Artists -> MusicRepository.artists(sorted)
+            LibraryTab.Folders -> MusicRepository.folders(sorted)
+            LibraryTab.ForYou -> MusicRepository.smartLists(sorted, stats ?: com.aurora.player.data.StatsSnapshot())
         }
     }
     val items: List<DeckItem> = remember(sorted, groups, tab, currentId) {
@@ -129,7 +136,10 @@ fun LibraryScreen(
             DeckItem(
                 key = g.key, title = g.title, subtitle = g.subtitle, year = g.year,
                 lines = listOf("${g.songs.size} song${if (g.songs.size == 1) "" else "s"} · ${formatLongDuration(g.durationMs)}"),
-                chips = listOf(g.songs.map { it.format }.distinct().take(2).joinToString(" · "), if (tab == LibraryTab.Albums) "ALBUM" else "ARTIST"),
+                chips = listOf(
+                    g.songs.map { it.format }.distinct().take(2).joinToString(" · "),
+                    when (tab) { LibraryTab.Albums -> "ALBUM"; LibraryTab.Artists -> "ARTIST"; LibraryTab.Folders -> "FOLDER"; else -> "PLAYLIST" },
+                ),
                 cover = g.cover, playing = g.songs.any { it.id == currentId },
             )
         }
@@ -177,35 +187,37 @@ fun LibraryScreen(
                 ) {
                     Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_fg), null, tint = Color.Unspecified, modifier = Modifier.size(56.dp))
                 }
-                Text(
-                    "${songs.size} songs · $artistCount artists · ${formatLongDuration(totalDuration)}",
-                    style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 17.sp),
-                    color = Color.White,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    maxLines = 1,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-                GlassIcon(Icons.Rounded.Refresh, "Rescan", glass = false, onClick = onRescan)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Segmented(
-                    options = LibraryTab.entries.map { it.label },
-                    selected = tab.ordinal,
-                    onSelect = { tab = LibraryTab.entries[it]; scope.launch { deck.focus.snapTo(0f) } },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(10.dp))
-                GlassIcon(Icons.Rounded.GpsFixed, "Now playing") {
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(
+                        "${songs.size} songs · ${formatLongDuration(totalDuration)}",
+                        style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
+                        color = Color.White, maxLines = 1,
+                    )
+                    Text(
+                        "$artistCount artists · sorted ${sort.label}",
+                        style = TextStyle(fontFamily = Inter, fontSize = 13.sp),
+                        color = Color.White.copy(alpha = 0.55f), maxLines = 1,
+                    )
+                }
+                GlassIcon(Icons.Rounded.GpsFixed, "Now playing", size = 44) {
                     val idx = items.indexOfFirst { it.playing }
                     if (idx >= 0) scope.launch { deck.animateTo(idx) }
                 }
-                Spacer(Modifier.width(8.dp))
-                GlassIcon(Icons.AutoMirrored.Rounded.Sort, "Sort: ${sort.label}") {
+                Spacer(Modifier.width(6.dp))
+                GlassIcon(Icons.AutoMirrored.Rounded.Sort, "Sort: ${sort.label}", size = 44) {
                     sort = SortMode.entries[(sort.ordinal + 1) % SortMode.entries.size]
                     scope.launch { deck.focus.snapTo(0f) }
                 }
+                Spacer(Modifier.width(6.dp))
+                GlassIcon(Icons.Rounded.Settings, "Settings", size = 44, onClick = onSettings)
             }
+            Spacer(Modifier.height(12.dp))
+            Segmented(
+                options = LibraryTab.entries.map { it.label },
+                selected = tab.ordinal,
+                onSelect = { tab = LibraryTab.entries[it]; scope.launch { deck.focus.snapTo(0f) } },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         // Bottom: mini player + search, over a fade.
@@ -262,10 +274,10 @@ private fun EmptyState(loaded: Boolean, searching: Boolean, modifier: Modifier) 
 }
 
 @Composable
-fun GlassIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, glass: Boolean = true, onClick: () -> Unit) {
+fun GlassIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, glass: Boolean = true, size: Int = 54, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(54.dp)
+            .size(size.dp)
             .clip(CircleShape)
             .then(
                 if (glass) Modifier
@@ -313,7 +325,8 @@ private fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> U
                 ) {
                     Text(
                         label,
-                        style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = 17.sp),
+                        style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.Medium, fontSize = if (options.size > 3) 14.sp else 17.sp),
+                        maxLines = 1,
                         color = Color.White.copy(alpha = if (i == selected) 1f else 0.7f),
                     )
                 }

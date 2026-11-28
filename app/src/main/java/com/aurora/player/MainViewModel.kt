@@ -5,6 +5,11 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurora.player.data.MusicRepository
+import com.aurora.player.data.Overrides
+import com.aurora.player.data.Settings
+import com.aurora.player.data.Stats
+import com.aurora.player.data.TagEdit
+import com.aurora.player.playback.toMediaItem
 import com.aurora.player.data.Song
 import com.aurora.player.lyrics.LyricsRepository
 import com.aurora.player.lyrics.LyricsResult
@@ -25,15 +30,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val player = PlayerConnection(app, viewModelScope)
     private val lyricsRepo = LyricsRepository(app)
 
-    private val prefs = app.getSharedPreferences("aurora", android.content.Context.MODE_PRIVATE)
-    private val _expandedCard = MutableStateFlow(prefs.getBoolean("expanded_card", false))
     /** Player style: false = floating card over the wavy blurred backdrop, true = card fills the screen. */
-    val expandedCard: StateFlow<Boolean> = _expandedCard.asStateFlow()
+    val expandedCard: StateFlow<Boolean> = Settings.expandedCard
+    fun setExpandedCard(value: Boolean) = Settings.setExpandedCard(value)
 
-    fun setExpandedCard(value: Boolean) {
-        _expandedCard.value = value
-        prefs.edit().putBoolean("expanded_card", value).apply()
-    }
+    val stats = Stats.state
+
+    private val _coverProgress = MutableStateFlow<String?>(null)
+    /** Status text while "fetch missing covers" runs. */
+    val coverProgress: StateFlow<String?> = _coverProgress.asStateFlow()
+
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast.asStateFlow()
+    fun toastShown() { _toast.value = null }
 
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
     val songs: StateFlow<List<Song>> = _songs.asStateFlow()
@@ -55,11 +64,106 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var restored = false
+
     fun refreshLibrary() {
         viewModelScope.launch {
             _songs.value = runCatching { MusicRepository.loadSongs(getApplication()) }.getOrDefault(emptyList())
             _loaded.value = true
+            restoreQueueOnce()
         }
+    }
+
+    /** On a fresh start, bring back the last queue (paused) so the mini player is ready. */
+    private suspend fun restoreQueueOnce() {
+        if (restored) return
+        var tries = 0
+        while (player.controller == null && tries++ < 40) kotlinx.coroutines.delay(50)
+        val c = player.controller ?: return
+        restored = true
+        if (c.mediaItemCount > 0) return
+        val (ids, index, pos) = Settings.savedQueue() ?: return
+        val byId = _songs.value.associateBy { it.id }
+        val list = ids.mapNotNull { byId[it] }
+        if (list.isEmpty()) return
+        c.setMediaItems(list.map { it.toMediaItem() }, index.coerceIn(0, list.size - 1), pos)
+        c.prepare()
+    }
+
+    // ---- song info & covers ----
+    fun editInfo(song: Song, edit: TagEdit?) {
+        Overrides.setEdit(song.id, edit)
+        refreshLibrary()
+    }
+
+    fun findCover(song: Song) {
+        viewModelScope.launch {
+            val ok = Overrides.fetchCover(song.artist, song.album, song.albumId)
+            _toast.value = if (ok) "Cover updated" else "No cover found"
+            if (ok) refreshLibrary()
+        }
+    }
+
+    fun removeCover(song: Song) {
+        Overrides.removeCover(song.albumId)
+        refreshLibrary()
+    }
+
+    fun fetchMissingCovers() {
+        if (_coverProgress.value != null) return
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val albums = MusicRepository.albums(_songs.value).filter { it.cover.customArt == null }
+            var found = 0
+            _coverProgress.value = "Checking ${albums.size} albums…"
+            val missing = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                albums.filter { !Overrides.hasSystemArt(ctx, it.cover.albumId) }
+            }
+            missing.forEachIndexed { i, g ->
+                _coverProgress.value = "Searching ${i + 1} / ${missing.size}"
+                if (Overrides.fetchCover(g.subtitle, g.title, g.cover.albumId)) found++
+            }
+            _coverProgress.value = null
+            _toast.value = if (missing.isEmpty()) "Every album already has a cover" else "Found $found of ${missing.size} missing covers"
+            refreshLibrary()
+        }
+    }
+
+    // ---- backup ----
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                val json = org.json.JSONObject()
+                    .put("app", "aurora").put("version", 1)
+                    .put("stats", org.json.JSONObject(Stats.exportJson()))
+                    .put("edits", org.json.JSONObject(Overrides.exportJson()))
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(json.toString(2).toByteArray()) }
+                }
+            }.isSuccess
+            _toast.value = if (ok) "Backup saved" else "Couldn't save backup"
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch {
+            val ok = runCatching {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                } ?: error("empty")
+                val o = org.json.JSONObject(text)
+                o.optJSONObject("stats")?.let { Stats.importJson(it.toString()) }
+                o.optJSONObject("edits")?.let { Overrides.importJson(it.toString()) }
+                true
+            }.getOrDefault(false)
+            _toast.value = if (ok) "Backup restored" else "That file isn't an Aurora backup"
+            if (ok) refreshLibrary()
+        }
+    }
+
+    fun addToPlaylist(name: String, song: Song) {
+        Stats.addToPlaylist(name, song.id)
+        _toast.value = "Added to $name"
     }
 
     private fun loadLyrics(retry: Boolean = false) {

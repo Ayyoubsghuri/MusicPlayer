@@ -7,6 +7,9 @@ import java.io.File
 class AuroraApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.aurora.player.data.Settings.init(this)
+        com.aurora.player.data.Stats.init(this)
+        com.aurora.player.data.Overrides.init(this)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {

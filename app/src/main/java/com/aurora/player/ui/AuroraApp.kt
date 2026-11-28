@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import androidx.compose.animation.togetherWith
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.player.MainViewModel
@@ -88,6 +89,14 @@ fun AuroraApp(vm: MainViewModel) {
     val state by vm.player.state.collectAsStateWithLifecycle()
     val lyrics by vm.lyrics.collectAsStateWithLifecycle()
     val expandedCard by vm.expandedCard.collectAsStateWithLifecycle()
+    val coverProgress by vm.coverProgress.collectAsStateWithLifecycle()
+    val toast by vm.toast.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf(Page.None) }
+    var optionsOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    LaunchedEffect(toast) {
+        toast?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show(); vm.toastShown() }
+    }
     val colors = animatedArtColors(current)
     val queue = remember(state.queue, songs) {
         val byId = songs.associateBy { it.id }
@@ -151,6 +160,7 @@ fun AuroraApp(vm: MainViewModel) {
                     onShuffle = { vm.shuffle(it) },
                     onRescan = { vm.refreshLibrary() },
                     hasMini = current != null,
+                    onSettings = { page = Page.Settings },
                     miniPlayer = {
                         current?.let { song ->
                             MiniPlayer(
@@ -214,6 +224,12 @@ fun AuroraApp(vm: MainViewModel) {
                     onRetryLyrics = vm::retryLyrics,
                     onImportLyrics = vm::importLyrics,
                     onMode = { mode = it },
+                    onShareLine = { line ->
+                        current?.let { song ->
+                            scope.launch { com.aurora.player.ui.share.LyricShare.share(context, song, line.text, line.translation, colors) }
+                        }
+                    },
+                    onOptions = { optionsOpen = true },
                 ),
                 modifier = Modifier
                     .graphicsLayer {
@@ -240,8 +256,68 @@ fun AuroraApp(vm: MainViewModel) {
                 )
             }
         }
+
+        // Song options (sleep timer, speed, tools)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = optionsOpen && current != null,
+            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
+            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it / 2 },
+        ) {
+            current?.let { song ->
+                com.aurora.player.ui.screens.PlayerOptionsSheet(
+                    song = song,
+                    onDismiss = { optionsOpen = false },
+                    onEditInfo = { optionsOpen = false; editing = true },
+                    onFindCover = { optionsOpen = false; vm.findCover(song) },
+                    onEqualizer = { optionsOpen = false; page = Page.Equalizer },
+                    onFavorite = { optionsOpen = false; vm.addToPlaylist("Favorites", song) },
+                )
+            }
+        }
+        if (editing) current?.let { song ->
+            com.aurora.player.ui.screens.EditInfoDialog(
+                song = song,
+                original = com.aurora.player.data.Overrides.edit(song.id),
+                onSave = { vm.editInfo(song, it); editing = false },
+                onDismiss = { editing = false },
+            )
+        }
+
+        // Full pages
+        androidx.compose.animation.AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                if (targetState == Page.None) androidx.compose.animation.EnterTransition.None togetherWith
+                    (androidx.compose.animation.slideOutHorizontally { it } + androidx.compose.animation.fadeOut())
+                else (androidx.compose.animation.slideInHorizontally { it } + androidx.compose.animation.fadeIn()) togetherWith
+                    androidx.compose.animation.fadeOut()
+            },
+            label = "pages",
+        ) { p ->
+            when (p) {
+                Page.None -> Box(Modifier)
+                Page.Settings -> com.aurora.player.ui.screens.SettingsScreen(
+                    coverProgress = coverProgress,
+                    onBack = { page = Page.None },
+                    onEqualizer = { page = Page.Equalizer },
+                    onStats = { page = Page.Stats },
+                    onRescan = { vm.refreshLibrary() },
+                    onFetchCovers = { vm.fetchMissingCovers() },
+                    onExport = vm::exportBackup,
+                    onImport = vm::importBackup,
+                )
+                Page.Equalizer -> com.aurora.player.ui.screens.EqualizerScreen(onBack = { page = Page.Settings })
+                Page.Stats -> com.aurora.player.ui.screens.StatsScreen(
+                    songs = songs, stats = vm.stats.collectAsStateWithLifecycle().value,
+                    onBack = { page = Page.Settings },
+                    onPlay = { list, i -> vm.play(list, i); page = Page.None },
+                )
+            }
+        }
     }
 }
+
+enum class Page { None, Settings, Equalizer, Stats }
 
 @Composable
 private fun PermissionScreen(denied: Boolean, onRequest: () -> Unit) {

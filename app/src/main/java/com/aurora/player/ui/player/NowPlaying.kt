@@ -47,6 +47,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Repeat
@@ -57,6 +61,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.animation.animateContentSize
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -122,6 +129,8 @@ class NowPlayingActions(
     val onRetryLyrics: () -> Unit,
     val onImportLyrics: (android.net.Uri) -> Unit,
     val onMode: (PlayerMode) -> Unit,
+    val onShareLine: (com.aurora.player.lyrics.LyricLine) -> Unit = {},
+    val onOptions: () -> Unit = {},
 )
 
 val LyricsStylePortrait = TextStyle(
@@ -260,6 +269,7 @@ private fun PortraitPlayer(
         spring(dampingRatio = 0.62f, stiffness = 260f), label = "artScale",
     )
     // Tints taken from the artwork, like the reference card (peach text / orange tracks).
+    val animatedArt by com.aurora.player.data.Settings.animatedArt.collectAsState()
     val pale = colors.vibrant.withLightness(0.80f)
     val track = colors.vibrant.withLightness(0.46f)
     val iconTint = colors.vibrant.withLightness(0.56f)
@@ -314,6 +324,7 @@ private fun PortraitPlayer(
                         onToggleExpanded, iconSize = 22.dp,
                         contentDescription = if (expanded) "Float card" else "Expand card",
                     )
+                    PressIcon(Icons.Rounded.MoreHoriz, actions.onOptions, iconSize = 26.dp, contentDescription = "More")
                 }
             }
 
@@ -329,7 +340,8 @@ private fun PortraitPlayer(
                     art = {
                         Artwork(
                             song,
-                            Modifier
+                            kenBurns = animatedArt && state.isPlaying && mode == PlayerMode.Art,
+                            modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
                                     scaleX = artScale; scaleY = artScale
@@ -354,7 +366,7 @@ private fun PortraitPlayer(
                         ) { m ->
                             when (m) {
                                 PlayerMode.Queue -> QueuePanel(queue, state, actions)
-                                else -> LyricsPanel(lyrics, position, actions, LyricsStylePortrait, Modifier.fillMaxSize(), PaddingValues(start = 6.dp, end = 10.dp, top = 24.dp, bottom = 80.dp))
+                                else -> LyricsPanel(lyrics, position, actions, LyricsStylePortrait, Modifier.fillMaxSize(), PaddingValues(start = 6.dp, end = 10.dp, top = 24.dp, bottom = 80.dp), song?.id)
                             }
                         }
                     },
@@ -513,19 +525,34 @@ fun LyricsPanel(
     style: TextStyle,
     modifier: Modifier,
     padding: PaddingValues,
+    songId: Long? = null,
 ) {
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) actions.onImportLyrics(uri)
     }
+    val showTranslation by com.aurora.player.data.Settings.showTranslation.collectAsState()
+    var offset by remember(songId) { mutableLongStateOf(songId?.let { com.aurora.player.data.Settings.lyricOffset(it) } ?: 0L) }
     when (lyrics) {
-        is LyricsResult.Found -> LyricsView(
-            lyrics = lyrics.lyrics,
-            position = position,
-            onSeek = actions.onSeek,
-            style = style,
-            modifier = modifier,
-            contentPadding = padding,
-        )
+        is LyricsResult.Found -> Box(modifier) {
+            LyricsView(
+                lyrics = lyrics.lyrics,
+                // positive offset = lyrics appear later
+                position = { position() - offset },
+                onSeek = { actions.onSeek((it + offset).coerceAtLeast(0)) },
+                style = style,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = padding,
+                showTranslation = showTranslation,
+                onLongPress = actions.onShareLine,
+            )
+            if (lyrics.lyrics.synced && songId != null) {
+                LyricTiming(
+                    offset = offset,
+                    onChange = { offset = it; com.aurora.player.data.Settings.setLyricOffset(songId, it) },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 4.dp),
+                )
+            }
+        }
         LyricsResult.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
             LoadingDots()
         }
@@ -546,6 +573,34 @@ fun LyricsPanel(
                 Pill("Import .lrc") { importer.launch(arrayOf("*/*")) }
             }
         }
+    }
+}
+
+/** Small clock button; opens − / + controls to shift lyrics when they're early or late. */
+@Composable
+private fun LyricTiming(offset: Long, onChange: (Long) -> Unit, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = if (open) 0.45f else 0.25f))
+            .animateContentSize(spring(0.8f, 500f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (open) {
+            PressIcon(Icons.Rounded.Remove, { onChange(offset - 250) }, size = 36.dp, iconSize = 18.dp, contentDescription = "Lyrics earlier")
+            Text(
+                (if (offset > 0) "+" else "") + "%.2fs".format(offset / 1000f),
+                style = TextStyle(fontFamily = Mono, fontSize = 12.sp), color = Color.White,
+                modifier = Modifier.clickable { onChange(0) }.padding(horizontal = 4.dp),
+            )
+            PressIcon(Icons.Rounded.Add, { onChange(offset + 250) }, size = 36.dp, iconSize = 18.dp, contentDescription = "Lyrics later")
+        }
+        PressIcon(
+            Icons.Rounded.Timer, { open = !open }, size = 36.dp, iconSize = 18.dp,
+            tint = if (offset != 0L) Color(0xFFFFC27A) else Color.White.copy(alpha = 0.8f),
+            contentDescription = "Lyrics timing",
+        )
     }
 }
 
@@ -688,6 +743,7 @@ private fun LandscapePlayer(
                     lyrics, position, actions, LyricsStyleLandscape,
                     Modifier.fillMaxSize(),
                     PaddingValues(start = 0.dp, end = 48.dp, top = 40.dp, bottom = 60.dp),
+                    song?.id,
                 )
             }
         }
@@ -701,10 +757,9 @@ private fun LandscapePlayer(
         ) {
             Box(Modifier.size(38.dp, 5.dp).background(Color.White.copy(alpha = 0.35f), CircleShape))
         }
-        PressIcon(
-            Icons.Rounded.KeyboardArrowDown, actions.onCollapse,
-            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp),
-            iconSize = 28.dp, contentDescription = "Close",
-        )
+        Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(10.dp)) {
+            PressIcon(Icons.Rounded.MoreHoriz, actions.onOptions, iconSize = 26.dp, contentDescription = "More")
+            PressIcon(Icons.Rounded.KeyboardArrowDown, actions.onCollapse, iconSize = 28.dp, contentDescription = "Close")
+        }
     }
 }

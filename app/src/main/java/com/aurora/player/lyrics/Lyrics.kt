@@ -14,6 +14,8 @@ data class LyricLine(
     val words: List<LyricWord>,
     /** An instrumental gap — rendered as the three breathing dots. */
     val isInterlude: Boolean = false,
+    /** Translation / romanization line (LRC files that repeat a timestamp carry it on the second line). */
+    val translation: String? = null,
 )
 
 @Immutable
@@ -87,7 +89,19 @@ object LrcParser {
             return Lyrics(lines.map { LyricLine(0, 0, it, emptyList()) }, synced = false)
         }
 
-        raws.sortBy { it.start }
+        raws.sortBy { it.start } // stable: keeps file order for equal timestamps
+        // Two lines with the same timestamp = original + translation.
+        val translations = HashMap<Int, String>()
+        run {
+            val merged = ArrayList<Raw>()
+            for (r in raws) {
+                val prev = merged.lastOrNull()
+                if (prev != null && prev.start == r.start && prev.text.isNotEmpty() && r.text.isNotEmpty() && merged.lastIndex !in translations) {
+                    translations[merged.lastIndex] = r.text
+                } else merged += r
+            }
+            raws.clear(); raws.addAll(merged)
+        }
         val out = ArrayList<LyricLine>()
         val end = if (durationMs > 0) durationMs else raws.last().start + 6_000
 
@@ -98,7 +112,7 @@ object LrcParser {
             val r = raws[i]
             val nextStart = raws.getOrNull(i + 1)?.start ?: end
             if (r.text.isEmpty()) continue // blank lines only mark pauses
-            val line = buildLine(r, nextStart)
+            val line = buildLine(r, nextStart).copy(translation = translations[i])
             out += line
             if (nextStart - line.endMs >= INTERLUDE_MIN_MS && i + 1 < raws.size) {
                 val nextReal = raws.drop(i + 1).firstOrNull { it.text.isNotEmpty() }?.start ?: continue

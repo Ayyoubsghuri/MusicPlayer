@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
@@ -136,9 +138,22 @@ fun Color.withLightness(l: Float): Color {
 }
 
 @Composable
-fun Artwork(song: Song?, modifier: Modifier = Modifier, shape: Shape, crossfade: Boolean = true) {
+fun Artwork(song: Song?, modifier: Modifier = Modifier, shape: Shape, crossfade: Boolean = true, kenBurns: Boolean = false) {
     val context = LocalContext.current
     val colors by rememberArtColors(song)
+    // Slow drift & zoom while playing ("moving artwork").
+    val motion by androidx.compose.animation.core.animateFloatAsState(
+        if (kenBurns) 1f else 0f, androidx.compose.animation.core.tween(1600), label = "kbOn",
+    )
+    val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "kb")
+    val drift = tr.animateFloat(
+            0f, 1f,
+            androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(18_000, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                androidx.compose.animation.core.RepeatMode.Reverse,
+            ),
+            label = "kbDrift",
+        ).value
     Box(modifier.clip(shape)) {
         if (song == null) {
             ArtPlaceholder(colors)
@@ -149,7 +164,12 @@ fun Artwork(song: Song?, modifier: Modifier = Modifier, shape: Shape, crossfade:
                 },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    val z = 1f + 0.10f * motion * (0.4f + 0.6f * drift)
+                    scaleX = z; scaleY = z
+                    translationX = size.width * 0.03f * motion * (drift - 0.5f)
+                    translationY = size.height * 0.02f * motion * (0.5f - drift)
+                },
                 loading = { ArtPlaceholder(colors) },
                 error = { ArtPlaceholder(colors) },
             )
