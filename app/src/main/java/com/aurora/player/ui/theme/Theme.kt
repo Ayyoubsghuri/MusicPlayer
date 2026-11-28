@@ -27,6 +27,40 @@ val Mono = FontFamily(
     Font(R.font.jetbrains_mono_500, FontWeight.Medium),
 )
 
+/** Arabic faces (each also contains Latin, so mixed lines stay consistent). */
+val Cairo = FontFamily(
+    Font(R.font.cairo_500, FontWeight.Normal),
+    Font(R.font.cairo_500, FontWeight.Medium),
+    Font(R.font.cairo_700, FontWeight.SemiBold),
+    Font(R.font.cairo_700, FontWeight.Bold),
+    Font(R.font.cairo_800, FontWeight.ExtraBold),
+    Font(R.font.cairo_900, FontWeight.Black),
+)
+val Amiri = FontFamily(Font(R.font.amiri_700, FontWeight.Bold), Font(R.font.amiri_700, FontWeight.Normal))
+val Ruqaa = FontFamily(Font(R.font.aref_ruqaa_700, FontWeight.Bold), Font(R.font.aref_ruqaa_700, FontWeight.Normal))
+
+fun hasArabic(text: String?): Boolean = text != null && text.any {
+    val c = it.code
+    c in 0x0600..0x06FF || c in 0x0750..0x077F || c in 0x08A0..0x08FF || c in 0xFB50..0xFDFF || c in 0xFE70..0xFEFF
+}
+
+/** Same style, but with a proper Arabic typeface when the text contains Arabic. */
+fun TextStyle.forText(text: String?): TextStyle {
+    if (!hasArabic(text)) return this
+    val family = when (fontFamily) {
+        FontFamily.Serif -> Amiri
+        FontFamily.Cursive -> Ruqaa
+        else -> Cairo
+    }
+    return copy(
+        fontFamily = family,
+        // Cairo's letters sit a little smaller and taller than Inter's
+        fontSize = if (fontSize.isSp) fontSize * 1.04f else fontSize,
+        lineHeight = if (lineHeight.isSp) lineHeight * 1.18f else lineHeight,
+        letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified,
+    )
+}
+
 object Palette {
     val Background = Color(0xFF0C0A0B)
     val Surface = Color(0xFF161314)

@@ -113,6 +113,7 @@ import com.aurora.player.playback.PlayerUiState
 import com.aurora.player.ui.ArtColors
 import com.aurora.player.ui.Artwork
 import com.aurora.player.ui.theme.Inter
+import com.aurora.player.ui.theme.forText
 import com.aurora.player.ui.theme.Mono
 import kotlin.math.roundToInt
 
@@ -448,12 +449,12 @@ private fun TitleBlock(song: Song?, t: Float, pale: Color) {
         )
         Text(
             song?.title ?: "Not playing",
-            style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = (22 - 5 * t).sp, letterSpacing = (-0.01).em),
+            style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = (22 - 5 * t).sp, letterSpacing = (-0.01).em).forText(song?.title),
             color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
             song?.artist ?: "",
-            style = TextStyle(fontFamily = Inter, fontSize = (21 - 6 * t).sp),
+            style = TextStyle(fontFamily = Inter, fontSize = (21 - 6 * t).sp).forText(song?.artist),
             color = pale, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

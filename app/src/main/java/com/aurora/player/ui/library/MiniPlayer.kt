@@ -57,6 +57,7 @@ import com.aurora.player.ui.Artwork
 import com.aurora.player.ui.player.PlayPauseButton
 import com.aurora.player.ui.player.PressIcon
 import com.aurora.player.ui.theme.Inter
+import com.aurora.player.ui.theme.forText
 import com.aurora.player.ui.withLightness
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -160,8 +161,8 @@ fun MiniPlayer(
                     label = "miniTitle",
                 ) { s ->
                     Column {
-                        Text(s.title, style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 16.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(s.artist, style = TextStyle(fontFamily = Inter, fontSize = 14.sp), color = Color.White.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.title, style = TextStyle(fontFamily = Inter, fontWeight = FontWeight.SemiBold, fontSize = 16.sp).forText(s.title), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.artist, style = TextStyle(fontFamily = Inter, fontSize = 14.sp).forText(s.artist), color = Color.White.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.height(8.dp))

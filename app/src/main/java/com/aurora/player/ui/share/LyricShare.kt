@@ -71,6 +71,15 @@ object LyricShare {
         CardFont.Script -> Typeface.create("cursive", Typeface.BOLD)
     }
 
+    /** Arabic counterpart of each card font. */
+    fun arabicTypeface(context: Context, font: CardFont): Typeface = when (font) {
+        CardFont.Serif -> ResourcesCompat.getFont(context, R.font.amiri_700)
+        CardFont.Script -> ResourcesCompat.getFont(context, R.font.aref_ruqaa_700)
+        CardFont.Light -> ResourcesCompat.getFont(context, R.font.cairo_500)
+        CardFont.Condensed -> ResourcesCompat.getFont(context, R.font.cairo_700)
+        else -> ResourcesCompat.getFont(context, R.font.cairo_800)
+    } ?: typeface(context, font)
+
     /** Draws the card. Safe to call off the main thread. */
     fun render(
         context: Context,
@@ -141,6 +150,8 @@ object LyricShare {
             val maxW = w - tx - pad
             val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = text; textSize = 44f * scale; typeface = bold }
             val sp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = sub; textSize = 38f * scale; typeface = medium }
+            if (com.aurora.player.ui.theme.hasArabic(song.title)) tp.typeface = arabicTypeface(context, CardFont.Bold)
+            if (com.aurora.player.ui.theme.hasArabic(song.artist)) sp.typeface = ResourcesCompat.getFont(context, R.font.cairo_500)
             c.drawText(ellipsize(song.title, tp, maxW), tx, pad + 66f * scale, tp)
             c.drawText(ellipsize(song.artist, sp, maxW), tx, pad + 118f * scale, sp)
             headerBottom = pad + artSize
@@ -159,7 +170,9 @@ object LyricShare {
             val lp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = text; typeface = face; textSize = size; letterSpacing = -0.01f }
             val trp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = faint; typeface = medium; textSize = size * 0.48f }
             blocks = lines.map { (line, tr) ->
-                val main = StaticLayout.Builder.obtain(line, 0, line.length, lp, textW).setAlignment(align).setLineSpacing(0f, 1.06f).build()
+                val linePaint = if (com.aurora.player.ui.theme.hasArabic(line))
+                    TextPaint(lp).apply { typeface = arabicTypeface(context, style.font); letterSpacing = 0f } else lp
+                val main = StaticLayout.Builder.obtain(line, 0, line.length, linePaint, textW).setAlignment(align).setLineSpacing(0f, 1.06f).build()
                 val trans = if (style.showTranslation && !tr.isNullOrBlank())
                     StaticLayout.Builder.obtain(tr, 0, tr.length, trp, textW).setAlignment(align).setLineSpacing(0f, 1.08f).build() else null
                 main to trans

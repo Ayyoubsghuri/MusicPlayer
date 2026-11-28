@@ -55,6 +55,7 @@ import com.aurora.player.data.Song
 import com.aurora.player.ui.Artwork
 import com.aurora.player.ui.player.EqualizerBars
 import com.aurora.player.ui.rememberArtColors
+import com.aurora.player.ui.theme.forText
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.floor
@@ -236,13 +237,13 @@ private fun DeckCard(item: DeckItem, distance: () -> Float, onClick: () -> Unit,
             Column(Modifier.weight(1f).padding(end = 14.dp)) {
                 Text(
                     item.title,
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineMedium.forText(item.title),
                     color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(item.subtitle, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.subtitle, style = MaterialTheme.typography.bodyLarge.forText(item.subtitle), color = Color.White.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (item.year > 0) {
                     Text(item.year.toString(), style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.bodyMedium.fontSize), color = Color.White.copy(alpha = 0.7f))
                 }

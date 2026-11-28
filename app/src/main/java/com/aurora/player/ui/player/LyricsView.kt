@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.aurora.player.lyrics.LyricLine
 import com.aurora.player.lyrics.Lyrics
+import com.aurora.player.ui.theme.forText
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -332,11 +333,11 @@ private fun LyricLineItem(
             .then(if (blur > 0.1.dp) Modifier.blur(blur, BlurredEdgeTreatment.Unbounded) else Modifier)
     ) {
         Column {
-            SungText(line, isActive, time, style, tint)
+            SungText(line, isActive, time, remember(style, line.text) { style.forText(line.text) }, tint)
             if (showTranslation && line.translation != null) {
                 Text(
                     line.translation,
-                    style = style.copy(
+                    style = style.forText(line.translation).copy(
                         fontSize = style.fontSize * 0.58f,
                         lineHeight = style.lineHeight * 0.62f,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
@@ -537,7 +538,7 @@ private fun UnsyncedLyrics(lyrics: Lyrics, style: TextStyle, modifier: Modifier,
             if (line.text.isEmpty()) Spacer(Modifier.height(18.dp))
             else Text(
                 line.text,
-                style = style.copy(textDirection = TextDirection.Content),
+                style = style.forText(line.text).copy(textDirection = TextDirection.Content),
                 color = Color.White.copy(alpha = 0.86f),
                 modifier = Modifier.padding(vertical = 6.dp),
             )
