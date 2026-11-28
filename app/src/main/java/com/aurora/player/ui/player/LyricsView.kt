@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -295,7 +297,7 @@ private fun LyricLineItem(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val pressBg by animateFloatAsState(if (pressed) 0.10f else 0f, tween(160), label = "press")
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val rtl = remember(line.text) { !java.text.Bidi(line.text, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).baseIsLeftToRight() }
 
     Box(
         Modifier
@@ -331,10 +333,12 @@ private fun LyricLineItem(
     }
 }
 
-private class WordGeom(
-    val layout: TextLayoutResult,
-    val x: Float,
-    val y: Float,
+/** One word's on-screen box (per visual line), taken from the full line's own layout. */
+private class WordBox(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
     val rtl: Boolean,
     val startMs: Long,
     val endMs: Long,
@@ -342,10 +346,15 @@ private class WordGeom(
 
 private class LineCache {
     var layout: TextLayoutResult? = null
-    var words: List<WordGeom>? = null
+    var words: List<WordBox>? = null
+    /** True when word positions couldn't be matched to the text; then the line is drawn plainly. */
+    var fallback = false
 }
 
-/** Draws one lyric line; when active, each word is drawn separately so it can fill, lift and glow. */
+/**
+ * Draws one lyric line. When active, the whole line is drawn once per word, clipped to that word's box,
+ * so shaping and bidi order (Arabic, Hebrew, mixed with Latin) are exactly those of the normal line.
+ */
 @Composable
 private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style: TextStyle) {
     val measurer = rememberTextMeasurer(cacheSize = 32)
@@ -374,41 +383,40 @@ private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style:
                     drawText(r, color = Color.White)
                     return@drawBehind
                 }
+                val words = cache.words ?: wordBoxes(line, r, cache).also { cache.words = it }
                 val t = time.longValue
-                val words = cache.words ?: wordGeometry(line, r, measurer, textStyle).also { cache.words = it }
+                if (cache.fallback) {
+                    // can't place words reliably: fill the whole line with its overall progress
+                    val p = ((t - line.startMs).toFloat() / (line.endMs - line.startMs).coerceAtLeast(1)).coerceIn(0f, 1f)
+                    drawText(r, color = Color.White.copy(alpha = DIM_ALPHA + (1 - DIM_ALPHA) * p))
+                    return@drawBehind
+                }
                 val dim = Color.White.copy(alpha = DIM_ALPHA)
                 for (w in words) {
                     val span = (w.endMs - w.startMs).coerceAtLeast(1)
                     val p = ((t - w.startMs).toFloat() / span).coerceIn(0f, 1f)
                     val eased = 1f - (1f - p) * (1f - p) * (1f - p)
                     val glow = if (span >= 1000 && p > 0f && p < 1f) sin(PI * p).toFloat() else 0f
-                    val width = w.layout.size.width.toFloat()
-                    val height = w.layout.size.height.toFloat()
-                    val brush: Brush? = when {
-                        p <= 0f -> null
-                        p >= 1f -> null
-                        else -> {
-                            val fill = (if (w.rtl) 1f - p else p)
-                            val f = (featherPx / width.coerceAtLeast(1f)).coerceAtMost(0.45f)
-                            val a = (fill - f).coerceIn(0f, 1f)
-                            val b = (fill + f).coerceIn(0f, 1f)
-                            val lit = Color.White
-                            if (!w.rtl) Brush.horizontalGradient(
-                                0f to lit, a to lit, b to dim, 1f to dim, startX = 0f, endX = width,
-                            ) else Brush.horizontalGradient(
-                                0f to dim, a to dim, b to lit, 1f to lit, startX = 0f, endX = width,
-                            )
-                        }
-                    }
-                    withTransform({
-                        translate(w.x, w.y - liftPx * eased)
-                        if (glow > 0f) scale(1f + 0.045f * glow, 1f + 0.045f * glow, Offset(width / 2f, height / 2f))
-                    }) {
-                        val shadow = if (glow > 0.02f) Shadow(Color.White.copy(alpha = 0.6f * glow), Offset.Zero, 26f * glow) else null
-                        when {
-                            brush != null -> drawText(w.layout, brush = brush, shadow = shadow)
-                            p >= 1f -> drawText(w.layout, color = Color.White, shadow = shadow)
-                            else -> drawText(w.layout, color = dim)
+                    val width = (w.right - w.left).coerceAtLeast(1f)
+                    val shadow = if (glow > 0.02f) Shadow(Color.White.copy(alpha = 0.6f * glow), Offset.Zero, 22f * glow) else null
+                    clipRect(w.left - 1f, w.top - liftPx * 2 - 24f, w.right + 1f, w.bottom + 24f) {
+                        translate(0f, -liftPx * eased) {
+                            when {
+                                p >= 1f -> drawText(r, color = Color.White, shadow = shadow)
+                                p <= 0f -> drawText(r, color = dim)
+                                else -> {
+                                    val fill = if (w.rtl) 1f - p else p
+                                    val f = (featherPx / width).coerceAtMost(0.45f)
+                                    val a = (fill - f).coerceIn(0f, 1f)
+                                    val b = (fill + f).coerceIn(a, 1f)
+                                    val brush = if (!w.rtl) Brush.horizontalGradient(
+                                        0f to Color.White, a to Color.White, b to dim, 1f to dim, startX = w.left, endX = w.right,
+                                    ) else Brush.horizontalGradient(
+                                        0f to dim, a to dim, b to Color.White, 1f to Color.White, startX = w.left, endX = w.right,
+                                    )
+                                    drawText(r, brush = brush, shadow = shadow)
+                                }
+                            }
                         }
                     }
                 }
@@ -416,24 +424,42 @@ private fun SungText(line: LyricLine, isActive: Boolean, time: LongState, style:
     )
 }
 
-private fun wordGeometry(line: LyricLine, r: TextLayoutResult, measurer: TextMeasurer, style: TextStyle): List<WordGeom> {
+private fun wordBoxes(line: LyricLine, r: TextLayoutResult, cache: LineCache): List<WordBox> {
     val text = line.text
+    val covered = BooleanArray(text.length)
     var cursor = 0
-    val out = ArrayList<WordGeom>(line.words.size)
+    val out = ArrayList<WordBox>(line.words.size)
     for (w in line.words) {
         val token = w.text.trim()
         if (token.isEmpty()) continue
-        var start = text.indexOf(token, cursor)
-        if (start < 0) start = cursor.coerceAtMost(text.length - 1).coerceAtLeast(0)
-        cursor = (start + token.length).coerceAtMost(text.length)
-        val lineIdx = r.getLineForOffset(start)
-        val rtl = r.getBidiRunDirection(start) == ResolvedTextDirection.Rtl
-        val wl = measurer.measure(AnnotatedString(token), style.copy(textDirection = if (rtl) TextDirection.Rtl else TextDirection.Ltr), softWrap = false, maxLines = 1)
-        val edge = r.getHorizontalPosition(start, usePrimaryDirection = !rtl)
-        val x = if (rtl) edge - wl.size.width else edge
-        val y = r.getLineBaseline(lineIdx) - wl.firstBaseline
-        out += WordGeom(wl, x, y, rtl, w.startMs, w.endMs)
+        val start = text.indexOf(token, cursor)
+        if (start < 0) { cache.fallback = true; return emptyList() }
+        val end = start + token.length
+        cursor = end
+        // split the word per visual line (in case it wraps)
+        var i = start
+        while (i < end) {
+            val lineIdx = r.getLineForOffset(i)
+            var l = Float.MAX_VALUE
+            var rt = -Float.MAX_VALUE
+            var j = i
+            while (j < end && r.getLineForOffset(j) == lineIdx) {
+                val box = r.getBoundingBox(j)
+                if (box.width > 0f) { l = minOf(l, box.left); rt = maxOf(rt, box.right) }
+                covered[j] = true
+                j++
+            }
+            if (l < rt) {
+                out += WordBox(
+                    l, r.getLineTop(lineIdx), rt, r.getLineBottom(lineIdx),
+                    r.getBidiRunDirection(i) == ResolvedTextDirection.Rtl, w.startMs, w.endMs,
+                )
+            }
+            i = j
+        }
     }
+    // any visible character not belonging to a word would vanish -> draw the line plainly instead
+    if (text.indices.any { !covered[it] && !text[it].isWhitespace() }) cache.fallback = true
     return out
 }
 
