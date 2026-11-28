@@ -1,0 +1,21 @@
+name: Release APK
+
+# Push a tag like v1.7 -> GitHub creates a Release with the APK from release/ attached.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Aurora ${{ github.ref_name }}
+          body_path: release/NOTES.md
+          files: release/*.apk
+          make_latest: true
