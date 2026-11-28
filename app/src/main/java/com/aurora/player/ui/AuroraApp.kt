@@ -106,6 +106,11 @@ fun AuroraApp(vm: MainViewModel) {
     LaunchedEffect(deleteReq) {
         deleteReq?.let { deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(it.sender).build()) }
     }
+    // After a successful delete, leave the duplicates screen so the result is visible in the library.
+    val deletedCount by vm.deleted.collectAsStateWithLifecycle()
+    LaunchedEffect(deletedCount) {
+        if (deletedCount > 0 && page == Page.Duplicates) page = Page.None
+    }
     LaunchedEffect(toast) {
         toast?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show(); vm.toastShown() }
     }

@@ -189,7 +189,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         afterDelete(req.songs, SongDeleter.finishAfterConfirmation(getApplication(), req.songs))
     }
 
+    private val _deleted = MutableStateFlow(0)
+    /** Bumped after songs were actually deleted, so open screens can close. */
+    val deleted: StateFlow<Int> = _deleted.asStateFlow()
+
     private fun afterDelete(songs: List<Song>, count: Int) {
+        if (count > 0) _deleted.value++
         val ids = songs.map { it.id }.toSet()
         player.controller?.let { c ->
             for (i in c.mediaItemCount - 1 downTo 0) {
