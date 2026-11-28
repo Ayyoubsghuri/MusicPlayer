@@ -53,6 +53,9 @@ class LyricsRepository(private val context: Context) {
         LyricsResult.NotFound
     }
 
+    /** Lyrics available without the internet (saved/imported/fetched before, or a .lrc next to the file). */
+    fun hasLocalLyrics(song: Song): Boolean = cacheFile(song).exists() || sidecar(song) != null
+
     suspend fun import(song: Song, uri: Uri): LyricsResult = withContext(Dispatchers.IO) {
         val txt = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
             ?: return@withContext LyricsResult.NotFound

@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Image
@@ -73,6 +74,7 @@ fun PlayerOptionsSheet(
     onFindCover: () -> Unit,
     onEqualizer: () -> Unit,
     onFavorite: () -> Unit,
+    onDelete: () -> Unit = {},
 ) {
     BackHandler(onBack = onDismiss)
     val timer by SleepTimer.state.collectAsState()
@@ -156,6 +158,11 @@ fun PlayerOptionsSheet(
             SettingRow("Edit song info", "Fix the title, artist or album", Icons.Rounded.Edit, onClick = onEditInfo, trailing = null)
             SettingRow("Find cover online", "Search the iTunes catalogue for this album", Icons.Rounded.Image, onClick = onFindCover, trailing = null)
             SettingRow("Equalizer", null, Icons.Rounded.Equalizer, onClick = onEqualizer, trailing = null)
+            SettingRow(
+                "Delete from phone",
+                if (android.os.Build.VERSION.SDK_INT >= 30) "Moves the file to the trash (restorable for 30 days)" else "Removes the file",
+                Icons.Rounded.DeleteOutline, onClick = onDelete, trailing = null,
+            )
         }
     }
 }

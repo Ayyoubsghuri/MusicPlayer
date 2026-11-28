@@ -22,7 +22,19 @@ data class Song(
     val dateAdded: Long,
     /** Cover downloaded/chosen in the app (file uri), used instead of the embedded artwork. */
     val customArt: String? = null,
+    val sizeBytes: Long = 0,
+    /** bits per second from MediaStore (0 if unknown) */
+    val bitrate: Int = 0,
 ) {
+    val lossless: Boolean
+        get() = mimeType.contains("flac") || mimeType.contains("wav") || mimeType.contains("aiff") ||
+            mimeType.contains("alac") || path?.lowercase()?.let { it.endsWith(".flac") || it.endsWith(".wav") || it.endsWith(".aiff") } == true
+
+    /** kbps, from MediaStore or estimated from file size. */
+    val kbps: Int
+        get() = if (bitrate > 0) bitrate / 1000
+        else if (durationMs > 0 && sizeBytes > 0) (sizeBytes * 8 / durationMs).toInt() else 0
+
     val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
     val artworkUri: Uri get() = customArt?.let { Uri.parse(it) } ?: ContentUris.withAppendedId(ALBUM_ART, albumId)
     val folder: String get() = path?.substringBeforeLast('/', "")?.ifEmpty { null } ?: "Unknown folder"
@@ -79,7 +91,8 @@ object MusicRepository {
             MediaStore.Audio.Media.MIME_TYPE,
             @Suppress("DEPRECATION") MediaStore.Audio.Media.DATA,
             MediaStore.Audio.Media.DATE_ADDED,
-        )
+            MediaStore.Audio.Media.SIZE,
+        ) + (if (Build.VERSION.SDK_INT >= 30) arrayOf(MediaStore.Audio.Media.BITRATE) else emptyArray())
         val minMs = Settings.minDurationSec.value * 1000L
         val selection = "${MediaStore.Audio.Media.DURATION} >= $minMs AND (${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 600000)"
         val songs = ArrayList<Song>()
@@ -96,6 +109,8 @@ object MusicRepository {
             @Suppress("DEPRECATION")
             val iData = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
             val iAdded = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+            val iSize = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            val iBitrate = if (Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
             while (c.moveToNext()) {
                 val artist = c.getString(iArtist).orEmpty()
                 songs += Song(
@@ -110,6 +125,8 @@ object MusicRepository {
                     mimeType = c.getString(iMime).orEmpty(),
                     path = c.getString(iData),
                     dateAdded = c.getLong(iAdded),
+                    sizeBytes = c.getLong(iSize),
+                    bitrate = if (iBitrate >= 0) c.getInt(iBitrate) else 0,
                 )
             }
         }
@@ -165,12 +182,21 @@ object MusicRepository {
         }.sortedBy { it.title.lowercase() }
 
     /** Same song stored twice: same normalised title + artist and length within 3 seconds. */
-    fun duplicates(songs: List<Song>): List<Song> {
+    fun duplicates(songs: List<Song>): List<Song> = duplicateGroups(songs).flatten()
+
+    /** Groups of copies of the same recording (same normalised title + main artist, length within 3 s). */
+    fun duplicateGroups(songs: List<Song>): List<List<Song>> {
         fun norm(s: String) = s.lowercase().replace(Regex("\\(.*?\\)|\\[.*?]"), "").replace(Regex("[^\\p{L}\\p{N}]"), "")
         return songs.groupBy { norm(it.title) + "|" + norm(it.artists.first()) }.values
+            .filter { it.size > 1 }
             .flatMap { group ->
-                if (group.size < 2) emptyList()
-                else group.filter { a -> group.any { b -> b.id != a.id && kotlin.math.abs(b.durationMs - a.durationMs) < 3000 } }
+                // split by length so a live version / remix of the same name isn't treated as a copy
+                val out = ArrayList<MutableList<Song>>()
+                group.sortedBy { it.durationMs }.forEach { s ->
+                    val g = out.lastOrNull()
+                    if (g != null && s.durationMs - g.last().durationMs < 3000) g += s else out += mutableListOf(s)
+                }
+                out.filter { it.size > 1 }
             }
     }
 

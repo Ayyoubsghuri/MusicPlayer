@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.aurora.player.data.MusicRepository
 import com.aurora.player.data.Overrides
 import com.aurora.player.data.Settings
+import com.aurora.player.data.SongDeleter
 import com.aurora.player.data.Stats
 import com.aurora.player.data.TagEdit
 import com.aurora.player.playback.toMediaItem
@@ -24,6 +25,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class DuplicateGroup(val songs: List<Song>, val keep: Long, val withLyrics: Set<Long>)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -163,6 +166,58 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }.getOrDefault(false)
             _toast.value = if (ok) "Backup restored" else "That file isn't an Aurora backup"
             if (ok) refreshLibrary()
+        }
+    }
+
+    // ---- deleting ----
+    private val _deleteRequest = MutableStateFlow<SongDeleter.Result.NeedsConfirmation?>(null)
+    /** A system confirmation dialog the UI should launch. */
+    val deleteRequest: StateFlow<SongDeleter.Result.NeedsConfirmation?> = _deleteRequest.asStateFlow()
+
+    fun delete(songs: List<Song>) {
+        when (val r = SongDeleter.request(getApplication(), songs)) {
+            is SongDeleter.Result.NeedsConfirmation -> _deleteRequest.value = r
+            is SongDeleter.Result.Done -> afterDelete(songs, r.count)
+            SongDeleter.Result.Failed -> _toast.value = "Couldn't delete"
+        }
+    }
+
+    fun onDeleteDialogResult(ok: Boolean) {
+        val req = _deleteRequest.value ?: return
+        _deleteRequest.value = null
+        if (!ok) return
+        afterDelete(req.songs, SongDeleter.finishAfterConfirmation(getApplication(), req.songs))
+    }
+
+    private fun afterDelete(songs: List<Song>, count: Int) {
+        val ids = songs.map { it.id }.toSet()
+        player.controller?.let { c ->
+            for (i in c.mediaItemCount - 1 downTo 0) {
+                if (c.getMediaItemAt(i).mediaId.toLongOrNull() in ids) c.removeMediaItem(i)
+            }
+        }
+        _songs.value = _songs.value.filterNot { it.id in ids }
+        _toast.value = when {
+            count == 0 -> "Nothing was deleted"
+            android.os.Build.VERSION.SDK_INT >= 30 -> "Moved $count song${if (count == 1) "" else "s"} to trash"
+            else -> "Deleted $count song${if (count == 1) "" else "s"}"
+        }
+        viewModelScope.launch { kotlinx.coroutines.delay(600); refreshLibrary() }
+    }
+
+    /** Duplicate groups with the copy to keep: has lyrics first, then lossless, then highest bitrate, then biggest file. */
+    suspend fun duplicateReport(): List<DuplicateGroup> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val playCounts = Stats.state.value.songs
+        MusicRepository.duplicateGroups(_songs.value).map { group ->
+            val lyrics = group.filter { lyricsRepo.hasLocalLyrics(it) }.map { it.id }.toSet()
+            val ranked = group.sortedWith(
+                compareByDescending<Song> { it.id in lyrics }
+                    .thenByDescending { it.lossless }
+                    .thenByDescending { it.kbps }
+                    .thenByDescending { it.sizeBytes }
+                    .thenByDescending { playCounts[it.id]?.plays ?: 0 }
+            )
+            DuplicateGroup(ranked, keep = ranked.first().id, withLyrics = lyrics)
         }
     }
 

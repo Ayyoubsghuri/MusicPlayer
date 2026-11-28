@@ -78,7 +78,11 @@ fun AuroraApp(vm: MainViewModel) {
         asked = true
     }
     val permissions = remember {
-        if (Build.VERSION.SDK_INT >= 33) arrayOf(audioPermission, Manifest.permission.POST_NOTIFICATIONS) else arrayOf(audioPermission)
+        when {
+            Build.VERSION.SDK_INT >= 33 -> arrayOf(audioPermission, Manifest.permission.POST_NOTIFICATIONS)
+            Build.VERSION.SDK_INT <= 28 -> arrayOf(audioPermission, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            else -> arrayOf(audioPermission)
+        }
     }
     LaunchedEffect(Unit) { if (!granted && !asked) launcher.launch(permissions) }
     LaunchedEffect(granted) { if (granted) vm.refreshLibrary() }
@@ -94,6 +98,14 @@ fun AuroraApp(vm: MainViewModel) {
     var page by rememberSaveable { mutableStateOf(Page.None) }
     var optionsOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    // Android's own "allow Aurora to move this to trash?" dialog
+    val deleteReq by vm.deleteRequest.collectAsStateWithLifecycle()
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        vm.onDeleteDialogResult(res.resultCode == android.app.Activity.RESULT_OK)
+    }
+    LaunchedEffect(deleteReq) {
+        deleteReq?.let { deleteLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(it.sender).build()) }
+    }
     LaunchedEffect(toast) {
         toast?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show(); vm.toastShown() }
     }
@@ -166,6 +178,8 @@ fun AuroraApp(vm: MainViewModel) {
                     onRescan = { vm.refreshLibrary() },
                     hasMini = current != null,
                     onSettings = { page = Page.Settings },
+                    onOpenDuplicates = { page = Page.Duplicates },
+                    onDeleteSong = { vm.delete(listOf(it)) },
                     miniPlayer = {
                         current?.let { song ->
                             MiniPlayer(
@@ -276,6 +290,7 @@ fun AuroraApp(vm: MainViewModel) {
                     onFindCover = { optionsOpen = false; vm.findCover(song) },
                     onEqualizer = { optionsOpen = false; page = Page.Equalizer },
                     onFavorite = { optionsOpen = false; vm.addToPlaylist("Favorites", song) },
+                    onDelete = { optionsOpen = false; vm.delete(listOf(song)) },
                 )
             }
         }
@@ -310,6 +325,13 @@ fun AuroraApp(vm: MainViewModel) {
                     onFetchCovers = { vm.fetchMissingCovers() },
                     onExport = vm::exportBackup,
                     onImport = vm::importBackup,
+                    onDuplicates = { page = Page.Duplicates },
+                )
+                Page.Duplicates -> com.aurora.player.ui.screens.DuplicatesScreen(
+                    load = { vm.duplicateReport() },
+                    onBack = { page = Page.None },
+                    onDelete = { vm.delete(it) },
+                    onPlay = { vm.play(listOf(it), 0) },
                 )
                 Page.Equalizer -> com.aurora.player.ui.screens.EqualizerScreen(onBack = { page = Page.Settings })
                 Page.Stats -> com.aurora.player.ui.screens.StatsScreen(
@@ -322,7 +344,7 @@ fun AuroraApp(vm: MainViewModel) {
     }
 }
 
-enum class Page { None, Settings, Equalizer, Stats }
+enum class Page { None, Settings, Equalizer, Stats, Duplicates }
 
 @Composable
 private fun PermissionScreen(denied: Boolean, onRequest: () -> Unit) {

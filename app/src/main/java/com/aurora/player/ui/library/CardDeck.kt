@@ -7,6 +7,7 @@ import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -101,6 +102,7 @@ fun CardDeck(
     state: DeckState,
     onPlay: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: ((Int) -> Unit)? = null,
     topInset: Dp = 0.dp,
     bottomInset: Dp = 0.dp,
 ) {
@@ -166,6 +168,7 @@ fun CardDeck(
                             if (abs(i - state.focus.value) < 0.5f) onPlay(i)
                             else scope.launch { state.animateTo(i) }
                         },
+                        onLongClick = onLongPress?.let { f -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); f(i) } },
                     )
                 }
             }
@@ -210,7 +213,8 @@ fun CardDeck(
 }
 
 @Composable
-private fun DeckCard(item: DeckItem, distance: () -> Float, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun DeckCard(item: DeckItem, distance: () -> Float, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val colors by rememberArtColors(item.cover)
     val shape = RoundedCornerShape(30.dp)
     Box(
@@ -219,7 +223,7 @@ private fun DeckCard(item: DeckItem, distance: () -> Float, onClick: () -> Unit)
             .clip(shape)
             .background(colors.card)
             .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent)), shape)
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = onLongClick, onClick = onClick)
             .drawWithContent {
                 drawContent()
                 // cards further from focus sink slightly into the dark

@@ -87,6 +87,8 @@ fun LibraryScreen(
     miniPlayer: @Composable () -> Unit,
     hasMini: Boolean,
     onSettings: () -> Unit = {},
+    onOpenDuplicates: () -> Unit = {},
+    onDeleteSong: (Song) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Songs) }
     var sort by rememberSaveable { mutableStateOf(SortMode.Title) }
@@ -160,8 +162,13 @@ fun LibraryScreen(
                 bottomInset = bottomInset,
                 onPlay = { i ->
                     focusManager.clearFocus()
-                    if (tab == LibraryTab.Songs) onPlay(sorted, i) else onPlay(groups[i].songs, 0)
+                    when {
+                        tab == LibraryTab.Songs -> onPlay(sorted, i)
+                        groups[i].key == "smart:dupes" -> onOpenDuplicates()
+                        else -> onPlay(groups[i].songs, 0)
+                    }
                 },
+                onLongPress = if (tab == LibraryTab.Songs) ({ i -> onDeleteSong(sorted[i]) }) else null,
             )
         } else {
             EmptyState(loaded, query.isNotBlank(), Modifier.align(Alignment.Center))
@@ -171,7 +178,7 @@ fun LibraryScreen(
         Column(
             Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(0f to Palette.Background, 0.7f to Palette.Background.copy(alpha = 0.85f), 1f to Color.Transparent))
+                .background(Brush.verticalGradient(0f to Palette.Background, 0.82f to Palette.Background, 1f to Palette.Background.copy(alpha = 0f)))
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 18.dp)
@@ -194,7 +201,7 @@ fun LibraryScreen(
                         color = Color.White, maxLines = 1,
                     )
                     Text(
-                        "$artistCount artists · sorted ${sort.label}",
+                        "$artistCount artists · ${sort.label}",
                         style = TextStyle(fontFamily = Inter, fontSize = 13.sp),
                         color = Color.White.copy(alpha = 0.55f), maxLines = 1,
                     )

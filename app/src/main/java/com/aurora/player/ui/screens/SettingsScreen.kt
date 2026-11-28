@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.CopyAll
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -43,6 +44,7 @@ fun SettingsScreen(
     onFetchCovers: () -> Unit,
     onExport: (android.net.Uri) -> Unit,
     onImport: (android.net.Uri) -> Unit,
+    onDuplicates: () -> Unit = {},
 ) {
     val crossfade by Settings.crossfadeMs.collectAsState()
     val leveling by Settings.leveling.collectAsState()
@@ -99,6 +101,8 @@ fun SettingsScreen(
                 Icons.Rounded.Image,
                 onClick = onFetchCovers,
             )
+            Divider()
+            SettingRow("Clean up duplicates", "Keep the copy with lyrics / best quality, delete the rest", Icons.Rounded.CopyAll, onClick = onDuplicates)
             Divider()
             SettingRow("Rescan library", null, Icons.Rounded.Refresh, onClick = onRescan)
         }
