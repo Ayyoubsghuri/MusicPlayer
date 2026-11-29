@@ -1,6 +1,9 @@
-## Aurora 1.7.1
+## Aurora 1.7.2
 
-Download **Aurora-1.7.1.apk** below and open it on your phone to install (allow "install unknown apps" if asked). Installs over earlier versions.
+Download **Aurora-1.7.2.apk** below and open it on your phone to install (allow "install unknown apps" if asked). Installs over earlier versions.
+
+### Fixed in 1.7.2
+- The widget's lyrics are now in time with the song. The widget switches exactly when each line starts, instead of up to a second late, and updates faster.
 
 ### Fixed in 1.7.1
 - The line being sung no longer shows white fragments of the lines above and below.

@@ -372,12 +372,21 @@ class PlaybackService : MediaLibraryService() {
         val pos = player.currentPosition
         var line: String? = null
         var next: String? = null
+        handler.removeCallbacks(lineTick)
         widgetLyrics?.let { lyr ->
-            val t = pos - (id?.let { Settings.lyricOffset(it) } ?: 0L)
+            // look slightly ahead: the launcher needs a moment to redraw the widget
+            val t = pos - (id?.let { Settings.lyricOffset(it) } ?: 0L) + WIDGET_LEAD_MS
             val idx = lyr.activeIndex(t)
             fun text(i: Int) = lyr.lines.getOrNull(i)?.let { if (it.isInterlude) "\u2022 \u2022 \u2022" else it.text }
             line = if (idx < 0) "\u2022 \u2022 \u2022" else text(idx)
             next = lyr.lines.drop(idx + 1).firstOrNull { !it.isInterlude }?.text
+            // wake up exactly when the next line starts instead of waiting for the 1-second tick
+            val upcoming = lyr.lines.getOrNull(idx + 1)
+            if (upcoming != null && player.isPlaying) {
+                val speed = player.playbackParameters.speed.coerceAtLeast(0.1f)
+                val wait = ((upcoming.startMs - t) / speed).toLong().coerceIn(15L, 10_000L)
+                handler.postDelayed(lineTick, wait)
+            }
         }
         com.aurora.player.widget.PlayerWidget.push(
             this,
@@ -397,6 +406,8 @@ class PlaybackService : MediaLibraryService() {
             ),
         )
     }
+
+    private val lineTick = Runnable { updateWidget() }
 
     /** Every button on the home-screen widget. */
     fun onWidgetAction(action: String) {
@@ -555,6 +566,8 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val ROOT = "root"
+        /** How early the widget switches to the next lyric line (launcher redraw delay). */
+        private const val WIDGET_LEAD_MS = 250L
         @Volatile var instance: PlaybackService? = null
             private set
     }

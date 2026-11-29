@@ -122,7 +122,37 @@ class PlayerWidget : AppWidgetProvider() {
                     .putString("title", state.title).putString("artist", state.artist)
                     .putLong("song", state.songId ?: -1).putString("art", state.artUri?.toString()).apply()
             }
-            render(app, state)
+            // Same song, only text/progress/play state changed -> tiny partial update (much faster on the launcher)
+            val small = prev != null && prev.songId == state.songId && prev.artUri == state.artUri &&
+                prev.liked == state.liked && prev.shuffle == state.shuffle && prev.repeatMode == state.repeatMode
+            if (small) renderPartial(app, state) else render(app, state)
+        }
+
+        private fun renderPartial(context: Context, s: WidgetState) {
+            worker.execute {
+                runCatching {
+                    val mgr = AppWidgetManager.getInstance(context)
+                    val ids = mgr.getAppWidgetIds(ComponentName(context, PlayerWidget::class.java))
+                    val lyrics = Settings.widgetLyrics.value
+                    for (id in ids) {
+                        val h = mgr.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 200)
+                        val large = h >= 140
+                        val v = RemoteViews(context.packageName, if (large) R.layout.widget_player_large else R.layout.widget_player)
+                        v.setImageViewResource(R.id.btn_play, if (s.isPlaying) R.drawable.ic_w_pause_dark else R.drawable.ic_w_play_dark)
+                        val progress = if (s.durationMs > 0) (s.positionMs * 1000 / s.durationMs).toInt().coerceIn(0, 1000) else 0
+                        v.setProgressBar(R.id.progress, 1000, progress, false)
+                        if (large) {
+                            v.setTextViewText(R.id.lyric, s.line ?: (if (s.title != null) "♪" else ""))
+                            v.setTextViewText(R.id.lyric_next, s.nextLine ?: "")
+                            v.setTextViewText(R.id.elapsed, time(s.positionMs))
+                            v.setTextViewText(R.id.remaining, if (s.durationMs > 0) "-" + time(s.durationMs - s.positionMs) else "")
+                        } else {
+                            v.setTextViewText(R.id.lyric, (if (lyrics) s.line else null) ?: s.artist ?: "Tap play to continue")
+                        }
+                        mgr.partiallyUpdateAppWidget(id, v)
+                    }
+                }
+            }
         }
 
         /** Re-draw with the latest settings (style / opacity / toggles changed). */

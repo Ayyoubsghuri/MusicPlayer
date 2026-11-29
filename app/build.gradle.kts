@@ -12,8 +12,8 @@ android {
         applicationId = "com.aurora.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.7.1"
+        versionCode = 14
+        versionName = "1.7.2"
         // phones only (x86 is emulator-only and doubles the size of the translator's native code)
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
