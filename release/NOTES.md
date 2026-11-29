@@ -1,23 +1,30 @@
-## Aurora 1.7.2
+<p align="center">
+  <a href="https://github.com/Ayyoubsghuri/MusicPlayer/releases/download/v{VERSION}/Aurora-{VERSION}.apk">
+    <img alt="Download Aurora {VERSION} APK" src="https://img.shields.io/badge/Download-Aurora%20{VERSION}%20APK-FF5A36?style=for-the-badge&logo=android&logoColor=white" height="56">
+  </a>
+</p>
+<p align="center"><sub>Android 8.0+ · ARM phones · about 46 MB · installs over older versions</sub></p>
 
-Download **Aurora-1.7.2.apk** below and open it on your phone to install (allow "install unknown apps" if asked). Installs over earlier versions.
+### ✨ What's new
+- 🎤 **Widget lyrics on time.** Each line now changes exactly when it's sung, and the widget updates faster.
 
-### Fixed in 1.7.2
-- The widget's lyrics are now in time with the song. The widget switches exactly when each line starts, instead of up to a second late, and updates faster.
+### 📲 How to install
+1. Tap the orange **Download** button above.
+2. Open the downloaded file. If Android asks, allow **Install unknown apps**.
+3. Tap **Install**. Your library, stats and settings are kept.
 
-### Fixed in 1.7.1
-- The line being sung no longer shows white fragments of the lines above and below.
+<details>
+<summary><b>Earlier updates</b></summary>
 
-### New in 1.7
-- **Auto-translated lyrics.** On-device Google translator, any target language. The language pack downloads once, then it works offline.
-- **Playlist duration.** The queue shows songs and time left, and the total.
-- **Smart fade.** No fading while a full album plays in order, so gapless albums stay seamless.
-- **Counted repeats.** Repeat a song 2×, 3×, 5× or 10×. **A–B loop** repeats one part of a song.
-- **Jump buttons** of 5, 10, 15 or 30 seconds in the player.
-- **True shuffle.** Every song plays once, in a fully random order.
-- **Linked songs.** B always plays right after A, even on shuffle.
+**1.7.1**
+- The line being sung no longer shows white marks from the lines around it.
 
-### Also in Aurora
-Card-deck library, an Apple Music–style synced-lyrics player (word-by-word fill, wave scroll, Arabic support), lyric share cards, a widget with live lyrics, equalizer saved per headphone, smart lists, a duplicate cleaner, listening stats, sleep timer, Android Auto, and backup.
+**1.7**
+- 🌍 Auto-translated lyrics (on-device; the language pack downloads once)
+- ⏱️ Queue shows time left and total
+- 🎚️ Smart fade: albums played in order stay gapless
+- 🔁 Repeat a song 2–10×, or loop one part (A→B)
+- ⏪ 5 / 10 / 15 / 30 s jump buttons
+- 🔀 True random shuffle, plus linked songs that always play together
 
-Requires Android 8.0 or newer on an ARM phone.
+</details>

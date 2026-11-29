@@ -1,22 +1,61 @@
-# Aurora — Android music player
+<h1 align="center">Aurora</h1>
+<p align="center"><b>A music player for the songs on your phone, built around beautiful synced lyrics.</b></p>
 
-Jetpack Compose + Media3 music player for local files. It has no splash screen and opens straight into the library.
+<p align="center">
+  <a href="https://github.com/Ayyoubsghuri/MusicPlayer/releases/latest">
+    <img alt="Download the latest APK" src="https://img.shields.io/badge/Download-latest%20APK-FF5A36?style=for-the-badge&logo=android&logoColor=white" height="56">
+  </a>
+</p>
+<p align="center">
+  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white">
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white">
+  <img alt="Media3" src="https://img.shields.io/badge/Playback-Media3%20ExoPlayer-444">
+  <img alt="No ads" src="https://img.shields.io/badge/ads-none-brightgreen">
+</p>
 
-- **Library:** a stacked card deck (wallet style). Each card is tinted from its artwork colours. Swipe to roll through cards; a fling settles on one card with haptics. Tabs for Songs, Albums and Artists, plus sort and live search.
-- **Mini player:** a gradient card with a second card peeking behind it. Swipe sideways to skip; tap or drag up to open the player. The artwork flies between the mini and full player.
-- **Now Playing:** a dark rounded card over a blurred, slowly rotating artwork backdrop. Includes a scrubber that thickens while you drag, play/pause that changes shape, a volume knob, and shuffle, repeat and queue controls.
-- **Lyrics (Apple Music style):** each word fills as it's sung and lifts slightly; long notes glow. Lines scroll with a staggered spring wave, and lines further from the current one get dimmer and more blurred. Instrumental breaks show three breathing dots. Drag to browse lyrics, tap a line to jump to it.
-- **Landscape:** artwork on the left fades into lyrics on the right, like the iOS reference.
-- **Where lyrics come from:** an imported `.lrc` file, a `.lrc` file next to the audio file, or [LRCLIB](https://lrclib.net) online (cached after the first fetch). Supports enhanced LRC with per-word `<mm:ss.xx>` timing.
+---
 
-## Also included (1.2)
-- **Lyrics:** timing fix per song (the clock button, ±0.25 s steps), translation lines from `.lrc` files that repeat a timestamp, long-press a line to share it as an image card.
-- **Playback:** gapless playback, fade between songs (0–12 s), volume levelling, a sleep timer that can finish the current song, speed and pitch, and long tracks (20 min+) resume where you stopped.
-- **Equalizer:** presets, with a separate saved curve for each speaker or headphone; it switches automatically.
-- **Library:** Folders tab, and a "For you" tab with smart lists (most played, recently added, recently played, never played, often skipped, long listens, duplicates, Favorites). Artists credited with "feat.", "&" or commas appear under each artist. Edit song info inside the app, fetch missing covers from iTunes, hide short clips and voice notes.
-- **You:** listening stats (minutes, streak, top songs and artists, hour-of-day chart).
-- **Backup:** export and restore your stats, playlists and edits as a JSON file.
-- **Outside the app:** home-screen widget, Android Auto browsing, headset and Bluetooth resume, and the last queue restored when you reopen the app.
+## 🎤 Lyrics
+- **Apple Music–style synced lyrics:** words light up as they're sung, lines roll in a wave, and far lines fade and blur.
+- **Arabic and mixed lines** read right-to-left, with proper Arabic fonts (Cairo, Amiri, Ruqaa).
+- **Auto-translation** on your phone, plus translation lines from `.lrc` files.
+- **Fix the timing** of any song with the ⏱ button.
+- **Share cards:** pick several lines, then choose the font, colors, background and shape.
+- **Where lyrics come from:** a `.lrc` file next to the song, a file you import, or the free [LRCLIB](https://lrclib.net) catalogue.
 
-Build: `./gradlew assembleRelease` → `app/build/outputs/apk/release/app-release.apk`.
-Fonts: Inter and JetBrains Mono (SIL OFL, see `licenses/`).
+## 🎧 Player
+- A card player that floats over a **blurred, wavy background** taken from the cover, or fills the full screen.
+- Jump buttons, counted repeats, A→B loop, sleep timer, speed and pitch.
+- Smart fade (albums stay gapless), volume levelling, and an **equalizer saved per headphone**.
+- True random shuffle, and **linked songs** that always play together.
+
+## 📚 Library
+- A **card-deck** library with Songs, Albums, Artists, Folders and *For you* tabs.
+- Smart lists: most played, recently added, never played, often skipped and more.
+- A **duplicate cleaner** that keeps the copy with lyrics or the best quality.
+- Delete songs (to the trash), edit song info, and find missing covers.
+
+## 📱 Everywhere
+- **Home-screen widget** with live lyrics. You can make it blurred, colored, glass, dark or transparent.
+- Android Auto, headset and Bluetooth resume, and listening stats.
+- Backup and restore.
+
+---
+
+### Install
+Download the APK from **[Releases](https://github.com/Ayyoubsghuri/MusicPlayer/releases/latest)**, open it, and allow *Install unknown apps* if Android asks.
+
+### Build it yourself
+```bash
+./gradlew assembleRelease
+# → app/build/outputs/apk/release/app-release.apk
+```
+
+### Privacy
+Your music, stats and settings stay on your phone. Only two features use the internet:
+- **Lyrics lookup** sends the song title and artist to LRCLIB.
+- **Find missing covers** sends the artist and album name to the iTunes search.
+
+Translation runs on the phone after a one-time download of the language pack.
+
+<sub>Fonts: Inter, JetBrains Mono, Cairo, Amiri and Aref Ruqaa, all under the SIL Open Font License (see <code>licenses/</code>).</sub>
